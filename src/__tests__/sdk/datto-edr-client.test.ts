@@ -90,6 +90,18 @@ describe("DattoEdrClient", () => {
     expect(page.limit).toBe(25);
   });
 
+  it("rejects next_skip that would leave the safe-integer range", async () => {
+    installFetch(() => new Response(JSON.stringify([{ id: "1" }]), { status: 200 }));
+    const client = new DattoEdrClient({ tenantUrl: TENANT, apiToken: API_TOKEN });
+    await expect(client.listAgents({ limit: 1, skip: Number.MAX_SAFE_INTEGER })).rejects.toMatchObject(
+      {
+        status: 400,
+        code: "bad_request",
+        message: "Pagination offset exceeded the supported range",
+      },
+    );
+  });
+
   it("caps page size at MAX_PAGE_SIZE", () => {
     expect(clampPageSize(1000)).toBe(MAX_PAGE_SIZE);
     expect(clampPageSize(1)).toBe(1);

@@ -23,12 +23,13 @@
  * (trimmed length >= 32, not a placeholder, not repeated/low-variety).
  * MCP_ALLOW_INSECURE_DEV=1 is a local-only escape hatch and is refused unless
  * NODE_ENV=development: it logs a warning, skips X-Gateway-S2S, and binds
- * 127.0.0.1 only. Unknown AUTH_MODE values refuse to start.
+ * 127.0.0.1 only. In that mode Host (and Origin when present) must be loopback
+ * unless MCP_ALLOWED_HOSTS is set. Unknown AUTH_MODE values refuse to start.
  * /health stays unauthenticated and does not read credentials.
  * Streamable HTTP is served at /mcp. stdio does not use S2S auth.
  *
- * S2S secret validation is ported from WYRE-AI/alga-psa-mcp src/http.ts
- * (main e9b5fcbfd957c91d4e240a1f38bbdda3c48b36b3).
+ * S2S secret validation and Host allowlisting are ported from
+ * WYRE-AI/alga-psa-mcp src/http.ts (main e9b5fcbfd957c91d4e240a1f38bbdda3c48b36b3).
  */
 
 import { createServer, type IncomingMessage, type Server as HttpServer, type ServerResponse } from "node:http";
@@ -131,6 +132,47 @@ function isLoopbackHost(host: string): boolean {
 
 function headerValue(value: string | string[] | undefined): string | undefined {
   return typeof value === "string" && value.length > 0 ? value : undefined;
+}
+
+/** MCP_ALLOWED_HOSTS as a set, or null when unset. Insecure-dev defaults to loopback names. */
+function parseAllowedHosts(
+  raw: string | undefined,
+  insecureDev: boolean,
+): ReadonlySet<string> | null {
+  const entries = (raw ?? "")
+    .split(",")
+    .map((h) => h.trim().toLowerCase())
+    .filter(Boolean);
+  if (entries.length) return new Set(entries);
+  // Without S2S, a DNS-rebinding page could reach loopback; its Host is never a loopback name.
+  return insecureDev ? new Set(["127.0.0.1", "localhost", "::1"]) : null;
+}
+
+/** The Host header, with or without its port, must be in the allowlist when there is one. */
+function hostAllowed(req: IncomingMessage, allowed: ReadonlySet<string> | null): boolean {
+  if (!allowed) return true;
+  const host = (req.headers.host ?? "").trim().toLowerCase();
+  if (allowed.has(host)) return true;
+  // "[::1]:8080" -> "::1"; "name:8080" -> "name".
+  const bracketed = /^\[([^\]]+)\](?::\d+)?$/.exec(host);
+  const withoutPort = bracketed ? bracketed[1] : host.replace(/:\d+$/, "");
+  return withoutPort !== "" && allowed.has(withoutPort);
+}
+
+/**
+ * When an allowlist is active, a present Origin must resolve to an allowed host.
+ * Missing Origin is allowed so trusted non-browser clients still work.
+ */
+function originAllowed(req: IncomingMessage, allowed: ReadonlySet<string> | null): boolean {
+  if (!allowed) return true;
+  const origin = headerValue(req.headers.origin);
+  if (!origin) return true;
+  try {
+    const hostname = new URL(origin).hostname.trim().toLowerCase();
+    return hostname !== "" && allowed.has(hostname);
+  } catch {
+    return false;
+  }
 }
 
 /**
@@ -241,6 +283,7 @@ export async function startHttp(): Promise<HttpServer> {
   const host = resolveBindHost(insecureDev);
   const port = resolveHttpPort();
   const isGatewayMode = authMode === "gateway";
+  const allowedHosts = parseAllowedHosts(process.env.MCP_ALLOWED_HOSTS, insecureDev);
 
   const httpServer = createServer((req: IncomingMessage, res: ServerResponse) => {
     let url: URL;
@@ -267,6 +310,16 @@ export async function startHttp(): Promise<HttpServer> {
     if (url.pathname !== "/mcp") {
       res.writeHead(404, { "Content-Type": "application/json" });
       res.end(JSON.stringify({ error: "Not found" }));
+      return;
+    }
+
+    if (!hostAllowed(req, allowedHosts) || !originAllowed(req, allowedHosts)) {
+      res.writeHead(403, { "Content-Type": "application/json" });
+      res.end(
+        JSON.stringify({
+          error: "Forbidden: Host or Origin is not in MCP_ALLOWED_HOSTS.",
+        }),
+      );
       return;
     }
 

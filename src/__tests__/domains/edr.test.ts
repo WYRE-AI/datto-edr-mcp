@@ -115,6 +115,7 @@ describe("edr tools", () => {
     expect(result.isError).toBe(true);
     const text = result.content.map((c) => ("text" in c ? c.text : "")).join("");
     expect(text).toContain("Reconnect Datto EDR");
+    expect(text).toContain("HTTP 401 unauthorized");
     expect(text).not.toContain("bad token leaked");
   });
 });

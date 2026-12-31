@@ -44,7 +44,8 @@ const STATUS_ARGS = [] as const;
 
 function mapToolError(error: unknown): ReturnType<typeof toolError> {
   if (error instanceof DattoEdrApiError) {
-    return toolError(error.message);
+    // Fixed operator message plus vendor status/code. Never includes response body.
+    return toolError(`${error.message} (HTTP ${error.status} ${error.code})`);
   }
   if (error instanceof Error) {
     return toolError(error.message);

@@ -19,6 +19,7 @@ const TENANT = "https://acme.infocyte.com";
 const ENV_KEYS = [
   "CONDUIT_S2S_SECRET",
   "MCP_ALLOW_INSECURE_DEV",
+  "MCP_ALLOWED_HOSTS",
   "MCP_HTTP_PORT",
   "MCP_HTTP_HOST",
   "PORT",
@@ -142,6 +143,39 @@ describe("HTTP S2S + gateway credentials", () => {
     expect(upstreamAuth).toBeUndefined();
   });
 
+  it.each([
+    ["missing", undefined],
+    ["malformed", "not-a-valid-s2s-header"],
+    ["wrong-key", mintS2sHeader("different-s2s-fixture-opaque-value-987654")],
+    ["expired", mintS2sHeader(S2S_SECRET, Math.floor(Date.now() / 1000) - 10_000)],
+  ] as const)(
+    "rejects protected POSTs with %s S2S header (HTTP 401, no upstream)",
+    async (_label, s2sHeader) => {
+      const { port } = await listen();
+      const headers: Record<string, string> = {
+        "Content-Type": "application/json",
+        Accept: "application/json, text/event-stream",
+        "X-Datto-Edr-Tenant-Url": TENANT,
+        "X-Datto-Edr-Api-Token": HEADER_TOKEN,
+      };
+      if (s2sHeader !== undefined) headers["X-Gateway-S2S"] = s2sHeader;
+      const res = await fetch(`http://127.0.0.1:${port}/mcp`, {
+        method: "POST",
+        headers,
+        body: JSON.stringify({
+          jsonrpc: "2.0",
+          id: 1,
+          method: "tools/call",
+          params: { name: "datto_edr_get_status", arguments: {} },
+        }),
+      });
+      expect(res.status).toBe(401);
+      const body = (await res.json()) as { error?: { message?: string } };
+      expect(body.error?.message).toMatch(/X-Gateway-S2S/);
+      expect(upstreamAuth).toBeUndefined();
+    },
+  );
+
   it("uses header credentials and never the env token in gateway mode", async () => {
     const { port } = await listen();
     const res = await fetch(`http://127.0.0.1:${port}/mcp`, {
@@ -237,6 +271,51 @@ describe("HTTP S2S + gateway credentials", () => {
     const { address } = await listen();
     expect(address).toBe("127.0.0.1");
     expect(errorLogs.join("\n")).toContain("SECURITY WARNING");
+  });
+
+  it("rejects a non-loopback Origin in insecure-dev before dispatch", async () => {
+    process.env.NODE_ENV = "development";
+    process.env.CONDUIT_S2S_SECRET = "";
+    process.env.MCP_ALLOW_INSECURE_DEV = "1";
+    process.env.AUTH_MODE = "env";
+    const { port } = await listen();
+    const res = await fetch(`http://127.0.0.1:${port}/mcp`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Accept: "application/json, text/event-stream",
+        Origin: "https://evil.example",
+      },
+      body: JSON.stringify({
+        jsonrpc: "2.0",
+        id: 1,
+        method: "tools/list",
+      }),
+    });
+    expect(res.status).toBe(403);
+    expect(upstreamAuth).toBeUndefined();
+  });
+
+  it("rejects Host values outside MCP_ALLOWED_HOSTS", async () => {
+    process.env.MCP_ALLOWED_HOSTS = "only-this-host.example";
+    const { port } = await listen();
+    const res = await fetch(`http://127.0.0.1:${port}/mcp`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Accept: "application/json, text/event-stream",
+        "X-Gateway-S2S": mintS2sHeader(S2S_SECRET),
+        "X-Datto-Edr-Tenant-Url": TENANT,
+        "X-Datto-Edr-Api-Token": HEADER_TOKEN,
+      },
+      body: JSON.stringify({
+        jsonrpc: "2.0",
+        id: 1,
+        method: "tools/list",
+      }),
+    });
+    expect(res.status).toBe(403);
+    expect(upstreamAuth).toBeUndefined();
   });
 
   it.each(["Gateway", "garbage", "standalone"])(

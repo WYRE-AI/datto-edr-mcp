@@ -271,11 +271,7 @@ export async function readResponseText(
   if (declared !== null) {
     const length = Number(declared);
     if (Number.isFinite(length) && length > maxBytes) {
-      try {
-        await response.body?.cancel();
-      } catch {
-        // ignore cancel failures
-      }
+      await discardResponseBody(response);
       throw new DattoEdrApiError(502, "upstream", "Datto EDR response exceeded size limit");
     }
   }
@@ -303,7 +299,9 @@ export async function readResponseText(
     try {
       await reader.cancel();
     } catch {
-      // ignore cancel failures
+      console.error(
+        `datto-edr-mcp: failed to cancel upstream response body (HTTP ${response.status})`,
+      );
     }
   }
 
@@ -525,6 +523,16 @@ export class DattoEdrClient {
 
 function normalizePage(json: unknown, limit: number, skip: number): PaginatedResult {
   const data = Array.isArray(json) ? json : [];
-  const next_skip = data.length >= limit ? skip + data.length : null;
-  return { data, limit, skip, next_skip };
+  if (data.length < limit) {
+    return { data, limit, skip, next_skip: null };
+  }
+  const next = skip + data.length;
+  if (!Number.isSafeInteger(next)) {
+    throw new DattoEdrApiError(
+      400,
+      "bad_request",
+      "Pagination offset exceeded the supported range",
+    );
+  }
+  return { data, limit, skip, next_skip: next };
 }

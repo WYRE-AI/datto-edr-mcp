@@ -21,6 +21,7 @@ interface EnvVar {
 
 const serverJson = JSON.parse(readFileSync(repoFile("server.json"), "utf8")) as {
   name: string;
+  description: string;
   packages: Array<{ identifier: string; environmentVariables: EnvVar[] }>;
 };
 
@@ -49,6 +50,11 @@ describe("package identity", () => {
     expect(manifestJson.name).toBe("datto-edr-mcp");
     expect(serverJson.name).toBe("io.github.WYRE-AI/datto-edr-mcp");
     expect(serverJson.packages[0].identifier).toContain("ghcr.io/wyre-ai/datto-edr-mcp");
+  });
+
+  it("keeps the registry description within the schema maxLength of 100", () => {
+    expect(serverJson.description.length).toBeGreaterThan(0);
+    expect(serverJson.description.length).toBeLessThanOrEqual(100);
   });
 });
 
