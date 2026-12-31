@@ -158,8 +158,15 @@ function splitHostPort(raw: string): { hostname: string; port: number | null } |
   return { hostname: host, port: null };
 }
 
+/** Strip IPv6 brackets so Origin's URL.hostname matches Host allowlist keys. */
+function normalizeHostname(hostname: string): string {
+  const trimmed = hostname.trim().toLowerCase();
+  const bracketed = /^\[([^\]]+)\]$/.exec(trimmed);
+  return bracketed ? bracketed[1] : trimmed;
+}
+
 function canonicalHostPort(hostname: string, port: number): string {
-  return `${hostname}:${port}`;
+  return `${normalizeHostname(hostname)}:${port}`;
 }
 
 /**
@@ -211,7 +218,7 @@ function originAllowed(req: IncomingMessage, allowed: ReadonlySet<string> | null
   try {
     const url = new URL(origin);
     if (url.protocol !== "http:" && url.protocol !== "https:") return false;
-    const hostname = url.hostname.trim().toLowerCase();
+    const hostname = normalizeHostname(url.hostname);
     if (hostname === "") return false;
     const port = url.port === "" ? (url.protocol === "https:" ? 443 : 80) : Number(url.port);
     if (!Number.isInteger(port) || port < 1 || port > 65535) return false;

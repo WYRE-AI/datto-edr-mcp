@@ -376,6 +376,95 @@ describe("HTTP S2S + gateway credentials", () => {
     expect(upstreamAuth).toBeUndefined();
   });
 
+  it("matches bracketed IPv6 Origin host:port against the allowlist", async () => {
+    const port = await new Promise<number>((resolve, reject) => {
+      const probe = createServer();
+      probe.listen(0, "127.0.0.1", () => {
+        const addr = probe.address();
+        const chosen = typeof addr === "object" && addr ? addr.port : 0;
+        probe.close((err) => (err ? reject(err) : resolve(chosen)));
+      });
+      probe.on("error", reject);
+    });
+    expect(port).toBeGreaterThan(0);
+    process.env.MCP_HTTP_PORT = String(port);
+    process.env.MCP_ALLOWED_HOSTS = `[::1]:${port}`;
+    await listen();
+
+    const baseHeaders = {
+      "Content-Type": "application/json",
+      Accept: "application/json, text/event-stream",
+      Host: `[::1]:${port}`,
+      "X-Gateway-S2S": mintS2sHeader(S2S_SECRET),
+      "X-Datto-Edr-Tenant-Url": TENANT,
+      "X-Datto-Edr-Api-Token": HEADER_TOKEN,
+    };
+    const body = JSON.stringify({
+      jsonrpc: "2.0",
+      id: 1,
+      method: "tools/list",
+    });
+
+    const matching = await new Promise<number>((resolve, reject) => {
+      const req = http.request(
+        {
+          hostname: "127.0.0.1",
+          port,
+          path: "/mcp",
+          method: "POST",
+          headers: { ...baseHeaders, Origin: `http://[::1]:${port}` },
+        },
+        (res) => {
+          res.resume();
+          resolve(res.statusCode ?? 0);
+        },
+      );
+      req.on("error", reject);
+      req.end(body);
+    });
+    expect(matching).toBe(200);
+
+    const otherPort = port === 65535 ? port - 1 : port + 1;
+    const wrongOriginPort = await new Promise<number>((resolve, reject) => {
+      const req = http.request(
+        {
+          hostname: "127.0.0.1",
+          port,
+          path: "/mcp",
+          method: "POST",
+          headers: { ...baseHeaders, Origin: `http://[::1]:${otherPort}` },
+        },
+        (res) => {
+          res.resume();
+          resolve(res.statusCode ?? 0);
+        },
+      );
+      req.on("error", reject);
+      req.end(body);
+    });
+    expect(wrongOriginPort).toBe(403);
+
+    const malformedOrigin = await new Promise<number>((resolve, reject) => {
+      const req = http.request(
+        {
+          hostname: "127.0.0.1",
+          port,
+          path: "/mcp",
+          method: "POST",
+          headers: { ...baseHeaders, Origin: "http://[::1" },
+        },
+        (res) => {
+          res.resume();
+          resolve(res.statusCode ?? 0);
+        },
+      );
+      req.on("error", reject);
+      req.end(body);
+    });
+    expect(malformedOrigin).toBe(403);
+    expect(upstreamAuth).toBeUndefined();
+  });
+
   it("rejects Host values outside MCP_ALLOWED_HOSTS", async () => {
     process.env.MCP_ALLOWED_HOSTS = "only-this-host.example";
     const { port } = await listen();
