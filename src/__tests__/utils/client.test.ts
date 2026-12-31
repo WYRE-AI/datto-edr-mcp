@@ -58,6 +58,53 @@ describe("getCredentials", () => {
     });
   });
 
+  it("isolates overlapping async credential contexts for concurrent tenants", async () => {
+    process.env.DATTO_EDR_TENANT_URL = "https://env.infocyte.com";
+    process.env.DATTO_EDR_API_TOKEN = "env-token";
+
+    let releaseA!: () => void;
+    let releaseB!: () => void;
+    const gateA = new Promise<void>((resolve) => {
+      releaseA = resolve;
+    });
+    const gateB = new Promise<void>((resolve) => {
+      releaseB = resolve;
+    });
+
+    const runA = runWithCredentials(
+      { tenantUrl: "https://a.infocyte.com", apiToken: "token-a" },
+      async () => {
+        await gateA;
+        return getCredentials();
+      },
+    );
+    const runB = runWithCredentials(
+      { tenantUrl: "https://b.infocyte.com", apiToken: "token-b" },
+      async () => {
+        await gateB;
+        return getCredentials();
+      },
+    );
+
+    // Both contexts stay active before either reads credentials.
+    releaseA();
+    releaseB();
+    const [seenA, seenB] = await Promise.all([runA, runB]);
+
+    expect(seenA).toEqual({
+      tenantUrl: "https://a.infocyte.com",
+      apiToken: "token-a",
+    });
+    expect(seenB).toEqual({
+      tenantUrl: "https://b.infocyte.com",
+      apiToken: "token-b",
+    });
+    expect(getCredentials()).toEqual({
+      tenantUrl: "https://env.infocyte.com",
+      apiToken: "env-token",
+    });
+  });
+
   it("does not fall back to env credentials in gateway HTTP mode", () => {
     process.env.DATTO_EDR_TENANT_URL = "https://env.infocyte.com";
     process.env.DATTO_EDR_API_TOKEN = "env-token";

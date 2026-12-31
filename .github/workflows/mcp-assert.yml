@@ -8,10 +8,36 @@ on:
 
 jobs:
   assert:
+    runs-on: ubuntu-latest
     permissions:
       contents: read
       packages: read
-    uses: wyre-technology/.github/.github/workflows/mcp-assert.yml@7542c27000cf8d213c4910b4f397637b105a718b  # main
-    with:
-      entry: dist/index.js
-      canary-tool: datto_edr_get_status
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020  # v7.0.0
+        with:
+          node-version: "22"
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Build
+        run: npm run build
+
+      - name: Render mcp-assert suite
+        env:
+          ENTRY: dist/index.js
+          CANARY_TOOL: datto_edr_get_status
+        run: |
+          set -euo pipefail
+          mkdir -p .mcp-eval-rendered
+          python3 -c 'import os, pathlib; e=os.environ["ENTRY"]; c=os.environ["CANARY_TOOL"]; out=pathlib.Path(".mcp-eval-rendered"); out.joinpath("missing_credentials.yaml").write_text(f"name: {c} returns is_error when credentials missing\nserver:\n  command: node\n  args: [{e}]\nassert:\n  tool: {c}\n  args: {{}}\n  expect:\n    is_error: true\ntimeout: 30s\n"); out.joinpath("unknown_tool.yaml").write_text(f"name: server rejects unknown tool with JSON-RPC -32601\nserver:\n  command: node\n  args: [{e}]\nassert:\n  tool: this_tool_does_not_exist_xyz\n  args: {{}}\n  expect:\n    is_error: true\ntimeout: 30s\n")'
+
+      - uses: blackwell-systems/mcp-assert-action@d61dfce33b76a13acb328fd33a1dd51ac80b6114  # v1
+        with:
+          suite: .mcp-eval-rendered/
+          version: v0.12.3

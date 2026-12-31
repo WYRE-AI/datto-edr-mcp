@@ -2,15 +2,14 @@
 # pin (e.g. cisa-mcp); bump deliberately after verifying the registry digest.
 FROM node:26.15.1-alpine@sha256:5f34ae846dc28d3666d2929d94301a3cf79ca946c36f467525ee869dfb171e33 AS builder
 WORKDIR /app
-COPY package*.json .npmrc ./
-ARG GITHUB_TOKEN
-RUN echo "//npm.pkg.github.com/:_authToken=${GITHUB_TOKEN}" >> .npmrc && \
-    npm ci && \
-    rm -f .npmrc
+# Dependencies resolve from the public npm registry; no GitHub Packages token needed.
+COPY package*.json ./
+RUN npm ci
 COPY . .
 # Prune in the builder so the runner never receives a layer that held
-# tsc/vitest and other devDependencies.
-RUN npm run build && npm prune --omit=dev && npm cache clean --force
+# tsc/vitest and other devDependencies. Drop any copied .npmrc so a scoped
+# GitHub Packages registry line never ships in an image layer.
+RUN npm run build && npm prune --omit=dev && npm cache clean --force && rm -f .npmrc
 
 FROM node:26.15.1-alpine@sha256:5f34ae846dc28d3666d2929d94301a3cf79ca946c36f467525ee869dfb171e33 AS runner
 
@@ -28,7 +27,7 @@ COPY --from=builder /app/package.json ./
 USER mcp
 EXPOSE 8080
 HEALTHCHECK --interval=30s --timeout=10s --start-period=5s --retries=3 \
-  CMD wget --no-verbose --tries=1 --spider http://localhost:8080/health || exit 1
+  CMD wget --no-verbose --tries=1 --spider http://localhost:${MCP_HTTP_PORT:-8080}/health || exit 1
 # Bind every interface inside the container. Host publish is loopback in
 # docker-compose. Startup still refuses to run without a real CONDUIT_S2S_SECRET.
 # MCP_ALLOW_INSECURE_DEV=1 refuses to start while this host is 0.0.0.0; that

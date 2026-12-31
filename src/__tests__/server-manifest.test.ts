@@ -1,6 +1,7 @@
 /**
- * Guards server.json's advertised OCI launch against the image defaults
- * (HTTP + gateway) and the env vars the runtime actually requires.
+ * Guards server.json's advertised launch: a registry client must be able to
+ * run the OCI/npm package over stdio with env credentials (no gateway headers).
+ * The container image may still default to HTTP + gateway for Conduit.
  */
 
 import { describe, it, expect } from "vitest";
@@ -64,48 +65,48 @@ describe("package identity", () => {
   });
 });
 
-describe("server.json advertised launch matches the image", () => {
-  it("advertises streamable-http on the image listen port", () => {
-    expect(pkg.transport.type).toBe("streamable-http");
-    expect(pkg.transport.url).toBe("http://127.0.0.1:8080/mcp");
-    expect(dockerfile).toMatch(/EXPOSE 8080/);
-    expect(dockerfile).toMatch(/ENV MCP_TRANSPORT=http/);
-    expect(dockerfile).toMatch(/ENV AUTH_MODE=gateway/);
-    expect(dockerfile).toMatch(/ENV MCP_HTTP_PORT=8080/);
-    expect(dockerfile).toMatch(/ENV MCP_HTTP_HOST=0\.0\.0\.0/);
-  });
-
-  it("requires CONDUIT_S2S_SECRET as a secret and does not advertise env credentials", () => {
-    expect(byName("CONDUIT_S2S_SECRET")?.isRequired).toBe(true);
-    expect(byName("CONDUIT_S2S_SECRET")?.isSecret).toBe(true);
-    expect(byName("DATTO_EDR_TENANT_URL")).toBeUndefined();
-    expect(byName("DATTO_EDR_API_TOKEN")).toBeUndefined();
-    expect(byName("MCP_ALLOW_INSECURE_DEV")).toBeUndefined();
-  });
-
-  it("fixes MCP_TRANSPORT=http and AUTH_MODE=gateway via value (not optional defaults)", () => {
+describe("server.json advertised launch is registry-runnable", () => {
+  it("advertises stdio with MCP_TRANSPORT fixed to stdio (overrides image HTTP)", () => {
+    expect(pkg.transport.type).toBe("stdio");
+    expect(pkg.transport.url).toBeUndefined();
     expect(byName("MCP_TRANSPORT")?.isRequired).toBe(true);
-    expect(byName("MCP_TRANSPORT")?.value).toBe("http");
+    expect(byName("MCP_TRANSPORT")?.value).toBe("stdio");
     expect(byName("MCP_TRANSPORT")?.default).toBeUndefined();
-    expect(byName("AUTH_MODE")?.isRequired).toBe(true);
-    expect(byName("AUTH_MODE")?.value).toBe("gateway");
-    expect(byName("AUTH_MODE")?.default).toBeUndefined();
-    expect(byName("MCP_HTTP_PORT")?.value).toBe("8080");
-    expect(byName("MCP_HTTP_HOST")?.value).toBe("0.0.0.0");
   });
 
-  it("applies only the required and fixed image env when launching", () => {
+  it("requires DATTO_EDR env credentials and does not need gateway headers", () => {
+    expect(byName("DATTO_EDR_TENANT_URL")?.isRequired).toBe(true);
+    expect(byName("DATTO_EDR_API_TOKEN")?.isRequired).toBe(true);
+    expect(byName("DATTO_EDR_API_TOKEN")?.isSecret).toBe(true);
+    expect(byName("CONDUIT_S2S_SECRET")).toBeUndefined();
+    expect(byName("AUTH_MODE")).toBeUndefined();
+    expect(byName("MCP_ALLOW_INSECURE_DEV")).toBeUndefined();
+    expect(byName("MCP_HTTP_PORT")).toBeUndefined();
+    expect(byName("MCP_HTTP_HOST")).toBeUndefined();
+  });
+
+  it("applies a launch env that needs no X-Gateway-S2S or X-Datto-Edr-* headers", () => {
     const applied = new Map<string, string>();
     for (const v of envVars) {
       if (v.value !== undefined) applied.set(v.name, v.value);
       else if (v.isRequired) applied.set(v.name, `value-for-${v.name}`);
     }
-    expect(applied.get("MCP_TRANSPORT")).toBe("http");
-    expect(applied.get("AUTH_MODE")).toBe("gateway");
-    expect(applied.get("MCP_HTTP_PORT")).toBe("8080");
-    expect(applied.get("MCP_HTTP_HOST")).toBe("0.0.0.0");
-    expect(applied.get("CONDUIT_S2S_SECRET")).toBe("value-for-CONDUIT_S2S_SECRET");
-    expect(applied.has("DATTO_EDR_API_TOKEN")).toBe(false);
+    expect(applied.get("MCP_TRANSPORT")).toBe("stdio");
+    expect(applied.get("DATTO_EDR_TENANT_URL")).toBe("value-for-DATTO_EDR_TENANT_URL");
+    expect(applied.get("DATTO_EDR_API_TOKEN")).toBe("value-for-DATTO_EDR_API_TOKEN");
+    expect(applied.has("CONDUIT_S2S_SECRET")).toBe(false);
+    expect(applied.has("AUTH_MODE")).toBe(false);
+    expect(applied.has("MCP_ALLOW_INSECURE_DEV")).toBe(false);
+  });
+
+  it("keeps the image defaults on HTTP + gateway for Conduit separately", () => {
+    expect(dockerfile).toMatch(/EXPOSE 8080/);
+    expect(dockerfile).toMatch(/ENV MCP_TRANSPORT=http/);
+    expect(dockerfile).toMatch(/ENV AUTH_MODE=gateway/);
+    expect(dockerfile).toMatch(/ENV MCP_HTTP_PORT=8080/);
+    expect(dockerfile).toMatch(/ENV MCP_HTTP_HOST=0\.0\.0\.0/);
+    expect(dockerfile).toMatch(/\$\{MCP_HTTP_PORT:-8080\}/);
+    expect(dockerfile).not.toMatch(/ARG GITHUB_TOKEN/);
   });
 });
 

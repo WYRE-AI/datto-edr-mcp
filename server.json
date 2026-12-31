@@ -14,43 +14,28 @@
       "registryType": "oci",
       "identifier": "ghcr.io/wyre-ai/datto-edr-mcp:0.0.0",
       "transport": {
-        "type": "streamable-http",
-        "url": "http://127.0.0.1:8080/mcp"
+        "type": "stdio"
       },
       "environmentVariables": [
         {
-          "name": "CONDUIT_S2S_SECRET",
-          "description": "Shared secret (≥32 chars) used to verify X-Gateway-S2S. Never a placeholder.",
+          "name": "MCP_TRANSPORT",
+          "description": "Transport mode. Fixed to stdio so registry clients can launch without HTTP gateway headers.",
+          "isRequired": true,
+          "value": "stdio",
+          "format": "string"
+        },
+        {
+          "name": "DATTO_EDR_TENANT_URL",
+          "description": "Datto EDR / Infocyte tenant base URL (https://*.infocyte.com).",
+          "isRequired": true,
+          "isSecret": false,
+          "format": "string"
+        },
+        {
+          "name": "DATTO_EDR_API_TOKEN",
+          "description": "Datto EDR / Infocyte API token for Authorization.",
           "isRequired": true,
           "isSecret": true,
-          "format": "string"
-        },
-        {
-          "name": "MCP_TRANSPORT",
-          "description": "Transport mode. Fixed to http to match the container image.",
-          "isRequired": true,
-          "value": "http",
-          "format": "string"
-        },
-        {
-          "name": "AUTH_MODE",
-          "description": "Credential source. Fixed to gateway; use X-Datto-Edr-* request headers.",
-          "isRequired": true,
-          "value": "gateway",
-          "format": "string"
-        },
-        {
-          "name": "MCP_HTTP_PORT",
-          "description": "HTTP listen port. Matches the image EXPOSE and healthcheck (8080).",
-          "isRequired": true,
-          "value": "8080",
-          "format": "string"
-        },
-        {
-          "name": "MCP_HTTP_HOST",
-          "description": "HTTP bind address. Matches the image default (0.0.0.0).",
-          "isRequired": true,
-          "value": "0.0.0.0",
           "format": "string"
         },
         {
