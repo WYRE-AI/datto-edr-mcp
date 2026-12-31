@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import { edrHandler } from "../../domains/edr.js";
 import {
   AGENT_ALLOWLIST,
+  ALERT_ALLOWLIST,
   dropCredentialFields,
   mapRecord,
   mapRecords,
@@ -60,6 +61,65 @@ describe("credential field redaction", () => {
         AGENT_ALLOWLIST,
       ),
     ).toEqual([{ id: "a", hostname: "h" }, { id: "b" }]);
+  });
+
+  it("drops nested credentials, authorization, and cookie fields", () => {
+    const mapped = mapRecord(
+      {
+        id: "agent-1",
+        hostname: "pc1",
+        authorized: true,
+        status: {
+          note: "keep-me",
+          credentials: "NESTED-CREDENTIALS",
+          authorization: "NESTED-AUTHORIZATION",
+          cookie: "NESTED-COOKIE",
+          Credentials: "NESTED-CREDENTIALS-CASE",
+          Authorization: "NESTED-AUTHORIZATION-CASE",
+          Cookie: "NESTED-COOKIE-CASE",
+        },
+      },
+      AGENT_ALLOWLIST,
+    );
+    expect(mapped).toEqual({
+      id: "agent-1",
+      hostname: "pc1",
+      authorized: true,
+      status: { note: "keep-me" },
+    });
+    expect(JSON.stringify(mapped)).not.toMatch(/NESTED-/);
+  });
+
+  it("drops credentials, authorization, and cookie inside arrays of objects", () => {
+    const mapped = mapRecord(
+      {
+        id: "alert-1",
+        hostname: "pc1",
+        description: [
+          {
+            note: "first",
+            credentials: "ARRAY-CREDENTIALS",
+            authorization: "ARRAY-AUTHORIZATION",
+            cookie: "ARRAY-COOKIE",
+          },
+          {
+            note: "second",
+            nested: {
+              Credentials: "DEEP-CREDENTIALS",
+              Authorization: "DEEP-AUTHORIZATION",
+              Cookie: "DEEP-COOKIE",
+            },
+          },
+        ],
+      },
+      ALERT_ALLOWLIST,
+    );
+    expect(mapped).toEqual({
+      id: "alert-1",
+      hostname: "pc1",
+      description: [{ note: "first" }, { note: "second", nested: {} }],
+    });
+    expect(JSON.stringify(mapped)).not.toMatch(/ARRAY-|DEEP-/);
   });
 });
 

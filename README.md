@@ -62,7 +62,7 @@ Missing credential headers return 401. The process **never** falls back to `DATT
 - One retry on GET for 429/5xx within the deadline
 - 401 → reconnect message; 403 → permission/API unavailable; 404 → not found
 - Response bodies capped at 1 MiB; tokens are never logged or returned in tool output
-- Tool mappers drop credential-like fields (`token`, `secret`, `key`, `password`, and names containing those strings) and keep allow-listed operational fields
+- Tool mappers drop credential-like fields (`token`, `secret`, `key`, `password`, and names containing those strings) and keep allow-listed operational fields; nested objects and arrays also drop `credential`, `authorization`, `auth`, `cookie`, `session`, `bearer`, `apikey`, and `private`
 - Successful payloads include `untrusted_content` and `sensitive_fields` markers
 
 ## Development

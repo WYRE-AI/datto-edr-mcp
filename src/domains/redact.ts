@@ -1,9 +1,12 @@
 /**
- * Tool-output mappers: allow-list known fields, then drop credential-like keys
- * (name contains token, secret, key, or password, case-insensitive).
+ * Tool-output mappers: allow-list known fields at the top level, then drop
+ * credential-like keys. Nested objects and arrays also drop names containing
+ * credential, authorization, auth, cookie, session, bearer, apikey, or private.
  */
 
-const CREDENTIAL_NAME = /token|secret|key|password/i;
+const TOP_LEVEL_CREDENTIAL_NAME = /token|secret|key|password/i;
+const NESTED_CREDENTIAL_NAME =
+  /token|secret|key|password|credential|authorization|auth|cookie|session|bearer|apikey|private/i;
 
 /** Fields kept on alert records. */
 export const ALERT_ALLOWLIST = [
@@ -82,8 +85,12 @@ export const ORGANIZATION_ALLOWLIST = [
 /** Fields kept on the Version payload summary. */
 export const VERSION_ALLOWLIST = ["version", "name", "apiVersion", "build"] as const;
 
-function isCredentialField(name: string): boolean {
-  return CREDENTIAL_NAME.test(name);
+function isTopLevelCredentialField(name: string): boolean {
+  return TOP_LEVEL_CREDENTIAL_NAME.test(name);
+}
+
+function isNestedCredentialField(name: string): boolean {
+  return NESTED_CREDENTIAL_NAME.test(name);
 }
 
 function isPlainObject(value: unknown): value is Record<string, unknown> {
@@ -91,7 +98,7 @@ function isPlainObject(value: unknown): value is Record<string, unknown> {
 }
 
 /**
- * Recursively drop credential-like keys. Nested objects and arrays are walked.
+ * Recursively drop credential-like keys at every nested object and array level.
  */
 export function dropCredentialFields(value: unknown): unknown {
   if (Array.isArray(value)) {
@@ -100,13 +107,13 @@ export function dropCredentialFields(value: unknown): unknown {
   if (!isPlainObject(value)) return value;
   const out: Record<string, unknown> = {};
   for (const [key, nested] of Object.entries(value)) {
-    if (isCredentialField(key)) continue;
+    if (isNestedCredentialField(key)) continue;
     out[key] = dropCredentialFields(nested);
   }
   return out;
 }
 
-/** Keep only allow-listed keys, then drop credential-like names. */
+/** Keep only allow-listed keys, then drop credential-like names. Nested values use the wider deny list. */
 export function mapRecord(
   value: unknown,
   allowlist: readonly string[],
@@ -116,7 +123,7 @@ export function mapRecord(
   const picked: Record<string, unknown> = {};
   for (const [key, nested] of Object.entries(value)) {
     if (!allowed.has(key)) continue;
-    if (isCredentialField(key)) continue;
+    if (isTopLevelCredentialField(key)) continue;
     picked[key] = dropCredentialFields(nested);
   }
   return picked;
