@@ -134,48 +134,88 @@ function headerValue(value: string | string[] | undefined): string | undefined {
   return typeof value === "string" && value.length > 0 ? value : undefined;
 }
 
-/** MCP_ALLOWED_HOSTS as a set, or null when unset. Insecure-dev defaults to loopback names. */
+/** Split a Host-style value into hostname and optional port. */
+function splitHostPort(raw: string): { hostname: string; port: number | null } | null {
+  const host = raw.trim().toLowerCase();
+  if (host === "") return null;
+  const bracketed = /^\[([^\]]+)\](?::(\d+))?$/.exec(host);
+  if (bracketed) {
+    const port = bracketed[2] === undefined ? null : Number(bracketed[2]);
+    if (port !== null && (!Number.isInteger(port) || port < 1 || port > 65535)) return null;
+    return { hostname: bracketed[1], port };
+  }
+  // Bare IPv6 such as ::1 has multiple colons and no port.
+  if (host.includes(":") && host.indexOf(":") !== host.lastIndexOf(":")) {
+    return { hostname: host, port: null };
+  }
+  const colon = host.lastIndexOf(":");
+  if (colon > 0) {
+    const port = Number(host.slice(colon + 1));
+    if (!Number.isInteger(port) || port < 1 || port > 65535) return null;
+    const hostname = host.slice(0, colon);
+    return hostname === "" ? null : { hostname, port };
+  }
+  return { hostname: host, port: null };
+}
+
+function canonicalHostPort(hostname: string, port: number): string {
+  return `${hostname}:${port}`;
+}
+
+/**
+ * MCP_ALLOWED_HOSTS as host:port keys, or null when unset.
+ * Entries without a port use the bound listen port. Insecure-dev defaults to
+ * loopback names on that same port.
+ */
 function parseAllowedHosts(
   raw: string | undefined,
   insecureDev: boolean,
+  boundPort: number,
 ): ReadonlySet<string> | null {
   const entries = (raw ?? "")
     .split(",")
     .map((h) => h.trim().toLowerCase())
     .filter(Boolean);
-  if (entries.length) return new Set(entries);
-  // Without S2S, a DNS-rebinding page could reach loopback; its Host is never a loopback name.
-  return insecureDev ? new Set(["127.0.0.1", "localhost", "::1"]) : null;
+  const source = entries.length ? entries : insecureDev ? ["127.0.0.1", "localhost", "::1"] : [];
+  if (source.length === 0) return null;
+  const allowed = new Set<string>();
+  for (const entry of source) {
+    const parsed = splitHostPort(entry);
+    if (!parsed) continue;
+    allowed.add(canonicalHostPort(parsed.hostname, parsed.port ?? boundPort));
+  }
+  return allowed;
 }
 
-/** Host-or-host:port match used for both Host and Origin allowlist lookups. */
-function hostValueAllowed(raw: string, allowed: ReadonlySet<string>): boolean {
-  const host = raw.trim().toLowerCase();
-  if (host === "") return false;
-  if (allowed.has(host)) return true;
-  // "[::1]:8080" -> "::1"; "name:8080" -> "name".
-  const bracketed = /^\[([^\]]+)\](?::\d+)?$/.exec(host);
-  const withoutPort = bracketed ? bracketed[1] : host.replace(/:\d+$/, "");
-  return withoutPort !== "" && allowed.has(withoutPort);
-}
-
-/** The Host header, with or without its port, must be in the allowlist when there is one. */
-function hostAllowed(req: IncomingMessage, allowed: ReadonlySet<string> | null): boolean {
+/** Host header host:port must match the allowlist. A missing port uses the bound listen port. */
+function hostAllowed(
+  req: IncomingMessage,
+  allowed: ReadonlySet<string> | null,
+  boundPort: number,
+): boolean {
   if (!allowed) return true;
-  return hostValueAllowed(req.headers.host ?? "", allowed);
+  const parsed = splitHostPort(req.headers.host ?? "");
+  if (!parsed) return false;
+  return allowed.has(canonicalHostPort(parsed.hostname, parsed.port ?? boundPort));
 }
 
 /**
- * When an allowlist is active, a present Origin must resolve to an allowed host.
- * Origin is matched with the same host-and-port rules as Host (URL.host, not hostname).
- * Missing Origin is allowed so trusted non-browser clients still work.
+ * When an allowlist is active, a present Origin must be http(s) and match the
+ * allowlist with the same host:port rules as Host. A missing Origin port uses
+ * the scheme default (80/443). Missing Origin is allowed for non-browser clients.
  */
 function originAllowed(req: IncomingMessage, allowed: ReadonlySet<string> | null): boolean {
   if (!allowed) return true;
   const origin = headerValue(req.headers.origin);
   if (!origin) return true;
   try {
-    return hostValueAllowed(new URL(origin).host, allowed);
+    const url = new URL(origin);
+    if (url.protocol !== "http:" && url.protocol !== "https:") return false;
+    const hostname = url.hostname.trim().toLowerCase();
+    if (hostname === "") return false;
+    const port = url.port === "" ? (url.protocol === "https:" ? 443 : 80) : Number(url.port);
+    if (!Number.isInteger(port) || port < 1 || port > 65535) return false;
+    return allowed.has(canonicalHostPort(hostname, port));
   } catch {
     return false;
   }
@@ -289,7 +329,11 @@ export async function startHttp(): Promise<HttpServer> {
   const host = resolveBindHost(insecureDev);
   const port = resolveHttpPort();
   const isGatewayMode = authMode === "gateway";
-  const allowedHosts = parseAllowedHosts(process.env.MCP_ALLOWED_HOSTS, insecureDev);
+  const hostChecksEnabled =
+    insecureDev || Boolean((process.env.MCP_ALLOWED_HOSTS ?? "").trim());
+  // Deny until listen reports the bound port (MCP_HTTP_PORT=0).
+  let boundPort = port;
+  let allowedHosts: ReadonlySet<string> | null = hostChecksEnabled ? new Set() : null;
 
   const httpServer = createServer((req: IncomingMessage, res: ServerResponse) => {
     let url: URL;
@@ -319,7 +363,7 @@ export async function startHttp(): Promise<HttpServer> {
       return;
     }
 
-    if (!hostAllowed(req, allowedHosts) || !originAllowed(req, allowedHosts)) {
+    if (!hostAllowed(req, allowedHosts, boundPort) || !originAllowed(req, allowedHosts)) {
       res.writeHead(403, { "Content-Type": "application/json" });
       res.end(
         JSON.stringify({
@@ -418,6 +462,9 @@ export async function startHttp(): Promise<HttpServer> {
     httpServer.once("error", reject);
     httpServer.listen(port, host, () => {
       httpServer.off("error", reject);
+      const addr = httpServer.address();
+      boundPort = addr && typeof addr === "object" ? addr.port : port;
+      allowedHosts = parseAllowedHosts(process.env.MCP_ALLOWED_HOSTS, insecureDev, boundPort);
       console.error(`datto-edr-mcp HTTP listening on ${host}:${port}`);
       resolve();
     });

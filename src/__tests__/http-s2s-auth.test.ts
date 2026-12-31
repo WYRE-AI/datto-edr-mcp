@@ -3,6 +3,7 @@
  */
 
 import { createHmac } from "node:crypto";
+import http from "node:http";
 import type { Server } from "node:http";
 import { createServer } from "node:net";
 import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
@@ -297,7 +298,7 @@ describe("HTTP S2S + gateway credentials", () => {
     expect(upstreamAuth).toBeUndefined();
   });
 
-  it("accepts Origin host:port when MCP_ALLOWED_HOSTS lists that host:port", async () => {
+  it("matches Origin and Host against allowlist host:port, including scheme and defaults", async () => {
     const port = await new Promise<number>((resolve, reject) => {
       const probe = createServer();
       probe.listen(0, "127.0.0.1", () => {
@@ -311,41 +312,68 @@ describe("HTTP S2S + gateway credentials", () => {
     process.env.MCP_HTTP_PORT = String(port);
     process.env.MCP_ALLOWED_HOSTS = `127.0.0.1:${port}`;
     await listen();
-    const allowed = await fetch(`http://127.0.0.1:${port}/mcp`, {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        Accept: "application/json, text/event-stream",
-        Origin: `http://127.0.0.1:${port}`,
-        "X-Gateway-S2S": mintS2sHeader(S2S_SECRET),
-        "X-Datto-Edr-Tenant-Url": TENANT,
-        "X-Datto-Edr-Api-Token": HEADER_TOKEN,
-      },
-      body: JSON.stringify({
-        jsonrpc: "2.0",
-        id: 1,
-        method: "tools/list",
-      }),
-    });
-    expect(allowed.status).toBe(200);
 
-    const rejected = await fetch(`http://127.0.0.1:${port}/mcp`, {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        Accept: "application/json, text/event-stream",
-        Origin: `http://evil.example:${port}`,
-        "X-Gateway-S2S": mintS2sHeader(S2S_SECRET),
-        "X-Datto-Edr-Tenant-Url": TENANT,
-        "X-Datto-Edr-Api-Token": HEADER_TOKEN,
-      },
-      body: JSON.stringify({
-        jsonrpc: "2.0",
-        id: 1,
-        method: "tools/list",
-      }),
+    const baseHeaders = {
+      "Content-Type": "application/json",
+      Accept: "application/json, text/event-stream",
+      "X-Gateway-S2S": mintS2sHeader(S2S_SECRET),
+      "X-Datto-Edr-Tenant-Url": TENANT,
+      "X-Datto-Edr-Api-Token": HEADER_TOKEN,
+    };
+    const body = JSON.stringify({
+      jsonrpc: "2.0",
+      id: 1,
+      method: "tools/list",
     });
-    expect(rejected.status).toBe(403);
+
+    const matching = await fetch(`http://127.0.0.1:${port}/mcp`, {
+      method: "POST",
+      headers: { ...baseHeaders, Origin: `http://127.0.0.1:${port}` },
+      body,
+    });
+    expect(matching.status).toBe(200);
+
+    const otherPort = port === 65535 ? port - 1 : port + 1;
+    const wrongOriginPort = await fetch(`http://127.0.0.1:${port}/mcp`, {
+      method: "POST",
+      headers: { ...baseHeaders, Origin: `http://127.0.0.1:${otherPort}` },
+      body,
+    });
+    expect(wrongOriginPort.status).toBe(403);
+
+    const omittedDefaultPort = await fetch(`http://127.0.0.1:${port}/mcp`, {
+      method: "POST",
+      headers: { ...baseHeaders, Origin: "http://127.0.0.1" },
+      body,
+    });
+    expect(omittedDefaultPort.status).toBe(403);
+
+    const nonHttp = await fetch(`http://127.0.0.1:${port}/mcp`, {
+      method: "POST",
+      headers: { ...baseHeaders, Origin: `ftp://127.0.0.1:${port}` },
+      body,
+    });
+    expect(nonHttp.status).toBe(403);
+
+    const mismatchedHost = await new Promise<number>((resolve, reject) => {
+      const req = http.request(
+        {
+          hostname: "127.0.0.1",
+          port,
+          path: "/mcp",
+          method: "POST",
+          headers: { ...baseHeaders, Host: `127.0.0.1:${otherPort}` },
+        },
+        (res) => {
+          res.resume();
+          resolve(res.statusCode ?? 0);
+        },
+      );
+      req.on("error", reject);
+      req.end(body);
+    });
+    expect(mismatchedHost).toBe(403);
+    expect(upstreamAuth).toBeUndefined();
   });
 
   it("rejects Host values outside MCP_ALLOWED_HOSTS", async () => {
