@@ -31,12 +31,9 @@ jobs:
       packages: write
       id-token: write
       security-events: write
-    # Pinned to reusable-workflows@fff5c94: Prepare npmrc passes GITHUB_TOKEN
-    # through step env / "$GITHUB_TOKEN" (no ${{ }} in run) and no longer
-    # forwards the token as Docker build-args. Also checks out the release tag
+    # Pinned to reusable-workflows@452cef47, which checks out the release tag
     # (not main) in the Docker job so the image matches the tagged commit.
-    uses: WYRE-AI/reusable-workflows/.github/workflows/mcp-server-release.yml@fff5c94c0c6f578c59dd8b11d38fcc16619758f5
+    uses: WYRE-AI/reusable-workflows/.github/workflows/mcp-server-release.yml@452cef4701de388af3cded74c2973280f2373c1f
     with:
       server-name: datto-edr-mcp
       image-name: ghcr.io/wyre-ai/datto-edr-mcp
-
