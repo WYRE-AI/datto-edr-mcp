@@ -1,0 +1,44 @@
+{
+  "manifest_version": "0.3",
+  "name": "datto-edr-mcp",
+  "display_name": "Datto EDR MCP Server",
+  "version": "0.0.0",
+  "description": "MCP server for Datto EDR (Infocyte HUNT) — read-only alerts, devices, target groups, and organizations",
+  "long_description": "Provides AI assistants with structured read access to Datto EDR: list and inspect alerts, agents/devices, target groups, and organizations, plus a cheap credential status check. Read-only. Built by WYRE. Vendor response text is untrusted external content. API tokens expire one year after creation.",
+  "author": { "name": "Wyre Technology", "url": "https://github.com/WYRE-AI" },
+  "repository": { "type": "git", "url": "https://github.com/WYRE-AI/datto-edr-mcp" },
+  "homepage": "https://github.com/WYRE-AI/datto-edr-mcp",
+  "license": "Apache-2.0",
+  "keywords": ["datto", "datto-edr", "infocyte", "edr", "msp", "security", "mcp"],
+  "server": {
+    "type": "node",
+    "entry_point": "dist/index.js",
+    "mcp_config": {
+      "command": "node",
+      "args": ["${__dirname}/dist/index.js"],
+      "env": {
+        "DATTO_EDR_TENANT_URL": "${user_config.datto_edr_tenant_url}",
+        "DATTO_EDR_API_TOKEN": "${user_config.datto_edr_api_token}",
+        "MCP_TRANSPORT": "stdio"
+      }
+    }
+  },
+  "tools_generated": true,
+  "user_config": {
+    "datto_edr_tenant_url": {
+      "type": "string",
+      "title": "Datto EDR tenant URL",
+      "description": "Your console URL, e.g. https://YOURINSTANCE.infocyte.com (https *.infocyte.com only).",
+      "sensitive": false,
+      "required": true
+    },
+    "datto_edr_api_token": {
+      "type": "string",
+      "title": "Datto EDR API token",
+      "description": "Create under Admin → Users & Tokens → API Tokens (or My Settings → API Tokens). Shown once; expires after one year.",
+      "sensitive": true,
+      "required": true
+    }
+  },
+  "compatibility": { "platforms": ["darwin", "win32", "linux"], "runtimes": { "node": ">=20.0.0" }, "claude_desktop": ">=0.10.0" }
+}
