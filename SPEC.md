@@ -17,7 +17,7 @@ Read-only MCP server for Datto EDR (formerly Infocyte HUNT). Template parity wit
 
 Allowed: `https` URLs whose hostname matches `*.infocyte.com` (non-empty label before the suffix).
 
-Rejected: non-https, userinfo, non-default ports, IPv4/IPv6 literals, other hostnames, redirects (`fetch` `redirect: "error"` → `upstream_unreachable`).
+Rejected: non-https, userinfo, non-default ports, IPv4/IPv6 literals, other hostnames, redirects (`fetch` `redirect: "error"` → `upstream_redirect_refused`, non-retryable).
 
 **Documented domains**
 
@@ -52,7 +52,7 @@ Write/scan/isolate/response actions (`POST targets/scan`, archive, uninstall, et
 | HTTP 401 | `unauthorized` | Reconnect Datto EDR with a valid API token |
 | HTTP 403 | `forbidden` | The Datto EDR token lacks permission or API access is unavailable |
 | HTTP 404 | `not_found` | Datto EDR resource not found |
-| HTTP 3xx / redirect mode error | `upstream_unreachable` | Datto EDR redirected the request; redirects are refused |
+| HTTP 3xx / redirect mode error | `upstream_redirect_refused` | Datto EDR redirected the request; redirects are refused |
 | Allowlist / bad id / bad args | `bad_request` | Fixed local message |
 | Other transport / 5xx after retry | `upstream` or `upstream_unreachable` | Fixed message |
 

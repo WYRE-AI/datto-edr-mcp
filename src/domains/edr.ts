@@ -87,6 +87,10 @@ function buildAlertWhere(args: Record<string, unknown>): Record<string, unknown>
   return where;
 }
 
+/**
+ * Datto EDR domain handler: lists the seven read-only `datto_edr_*` tools and
+ * dispatches validated arguments to the LoopBack client.
+ */
 export const edrHandler: DomainHandler = {
   tools: [
     tool(

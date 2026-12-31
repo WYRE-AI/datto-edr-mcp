@@ -102,12 +102,50 @@ export function optionalInt(
   return value;
 }
 
-/** Parse an optional ISO-8601 timestamp string (returned as-is after validation). */
+/**
+ * Strict ISO-8601 (date or date-time with optional fractional seconds and
+ * timezone). Rejects HTTP-date / other Date.parse-accepted forms.
+ */
+const ISO_8601_PATTERN =
+  /^(\d{4})-(\d{2})-(\d{2})(?:[Tt](\d{2}):(\d{2}):(\d{2})(?:\.\d{1,9})?(?:[Zz]|[+-]\d{2}:?\d{2})?)?$/;
+
+/** True when YYYY-MM-DD is a real calendar date (rejects 2026-02-30, etc.). */
+function isRealCalendarDate(year: number, month: number, day: number): boolean {
+  if (month < 1 || month > 12 || day < 1 || day > 31) return false;
+  const probe = new Date(Date.UTC(year, month - 1, day));
+  return (
+    probe.getUTCFullYear() === year &&
+    probe.getUTCMonth() === month - 1 &&
+    probe.getUTCDate() === day
+  );
+}
+
+/** Parse an optional ISO-8601 timestamp string (normalized to UTC ISO). */
 export function optionalIsoString(args: Record<string, unknown>, key: string): string | undefined {
   const value = optionalString(args, key);
   if (!value) return undefined;
+  const match = ISO_8601_PATTERN.exec(value);
+  if (!match) {
+    throw new Error(`${key} must be a valid ISO 8601 timestamp`);
+  }
+  const year = Number(match[1]);
+  const month = Number(match[2]);
+  const day = Number(match[3]);
+  if (!isRealCalendarDate(year, month, day)) {
+    throw new Error(`${key} must be a valid ISO 8601 timestamp`);
+  }
+  if (match[4] !== undefined) {
+    const hour = Number(match[4]);
+    const minute = Number(match[5]);
+    const second = Number(match[6]);
+    if (hour > 23 || minute > 59 || second > 59) {
+      throw new Error(`${key} must be a valid ISO 8601 timestamp`);
+    }
+  }
   const ms = Date.parse(value);
-  if (Number.isNaN(ms)) throw new Error(`${key} must be a valid ISO 8601 timestamp`);
+  if (Number.isNaN(ms)) {
+    throw new Error(`${key} must be a valid ISO 8601 timestamp`);
+  }
   return new Date(ms).toISOString();
 }
 

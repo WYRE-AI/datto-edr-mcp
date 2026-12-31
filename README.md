@@ -56,7 +56,7 @@ Missing credential headers return 401. The process **never** falls back to `DATT
 
 - Per-tenant origin from credentials; host allowlist `*.infocyte.com` only (https, no IPs, no non-443 ports, no userinfo)
 - `Authorization: <raw token>` (no `Bearer` prefix)
-- Redirects refused (`redirect: "error"`); reported as `upstream_unreachable`
+- Redirects refused (`redirect: "error"`); reported as `upstream_redirect_refused` (non-retryable)
 - LoopBack `filter` with `limit`/`skip` (limit capped at 100)
 - Per-request timeout 8s; overall tool deadline 20s
 - One retry on GET for 429/5xx within the deadline

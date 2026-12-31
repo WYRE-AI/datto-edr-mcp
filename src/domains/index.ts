@@ -3,6 +3,8 @@ import { edrHandler } from "./edr.js";
 
 /** The only domain for the Datto EDR connector. */
 export const domains = ["edr"] as const;
+
+/** Registered domain name for this connector (`"edr"` only in v1). */
 export type DomainName = (typeof domains)[number];
 
 /** Return the registered domain names for this server. */

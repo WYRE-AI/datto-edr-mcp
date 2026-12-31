@@ -8,7 +8,9 @@ RUN echo "//npm.pkg.github.com/:_authToken=${GITHUB_TOKEN}" >> .npmrc && \
     npm ci && \
     rm -f .npmrc
 COPY . .
-RUN npm run build
+# Prune in the builder so the runner never receives a layer that held
+# tsc/vitest and other devDependencies.
+RUN npm run build && npm prune --omit=dev && npm cache clean --force
 
 FROM node:26.15.1-alpine@sha256:5f34ae846dc28d3666d2929d94301a3cf79ca946c36f467525ee869dfb171e33 AS runner
 
@@ -22,11 +24,6 @@ RUN addgroup --system --gid 1001 nodejs && \
 COPY --from=builder /app/dist ./dist
 COPY --from=builder /app/node_modules ./node_modules
 COPY --from=builder /app/package.json ./
-
-# Prune devDependencies out of the shipped image — the builder stage needs
-# them (tsc/vitest etc. for `npm run build`), but the runtime only
-# executes `node dist/index.js` and never needs a test/build toolchain.
-RUN npm prune --omit=dev && npm cache clean --force
 
 USER mcp
 EXPOSE 8080

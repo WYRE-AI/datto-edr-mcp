@@ -14,42 +14,50 @@
       "registryType": "oci",
       "identifier": "ghcr.io/wyre-ai/datto-edr-mcp:0.0.0",
       "transport": {
-        "type": "stdio"
+        "type": "streamable-http",
+        "url": "http://127.0.0.1:8080/mcp"
       },
       "environmentVariables": [
         {
-          "name": "DATTO_EDR_TENANT_URL",
-          "description": "Datto EDR tenant URL (https://YOURINSTANCE.infocyte.com). Only *.infocyte.com hosts are allowed.",
-          "isRequired": true,
-          "isSecret": false,
-          "format": "string"
-        },
-        {
-          "name": "DATTO_EDR_API_TOKEN",
-          "description": "Datto EDR API token from Admin → Users & Tokens → API Tokens. Shown once; expires after one year.",
+          "name": "CONDUIT_S2S_SECRET",
+          "description": "Shared secret (≥32 chars) used to verify X-Gateway-S2S. Never a placeholder.",
           "isRequired": true,
           "isSecret": true,
           "format": "string"
         },
         {
           "name": "MCP_TRANSPORT",
-          "description": "Transport mode for the server. Set to 'stdio' for local CLI use; the image defaults to 'http' for gateway hosting.",
-          "isRequired": false,
-          "default": "stdio",
+          "description": "Transport mode. Fixed to http to match the container image.",
+          "isRequired": true,
+          "value": "http",
           "format": "string"
         },
         {
           "name": "AUTH_MODE",
-          "description": "Credential source: 'env' reads vars locally, 'gateway' expects header injection from the WYRE MCP Gateway.",
-          "isRequired": false,
-          "default": "env",
+          "description": "Credential source. Fixed to gateway; use X-Datto-Edr-* request headers.",
+          "isRequired": true,
+          "value": "gateway",
+          "format": "string"
+        },
+        {
+          "name": "MCP_HTTP_PORT",
+          "description": "HTTP listen port. Matches the image EXPOSE and healthcheck (8080).",
+          "isRequired": true,
+          "value": "8080",
+          "format": "string"
+        },
+        {
+          "name": "MCP_HTTP_HOST",
+          "description": "HTTP bind address. Matches the image default (0.0.0.0).",
+          "isRequired": true,
+          "value": "0.0.0.0",
           "format": "string"
         },
         {
           "name": "LOG_LEVEL",
           "description": "Log verbosity: debug, info, warn, error",
           "isRequired": false,
-          "default": "info",
+          "value": "info",
           "format": "string"
         }
       ]

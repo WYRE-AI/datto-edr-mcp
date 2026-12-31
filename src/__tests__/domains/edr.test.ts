@@ -87,6 +87,37 @@ describe("edr tools", () => {
     });
   });
 
+  it("rejects non-ISO and impossible calendar since values", async () => {
+    for (const since of [
+      "Thu, 01 Jan 2026 00:00:00 GMT",
+      "2026-02-30T00:00:00.000Z",
+      "not-a-timestamp",
+    ]) {
+      const result = await withCreds(() =>
+        edrHandler.handle("datto_edr_list_alerts", { since }),
+      );
+      expect(result.isError).toBe(true);
+      expect(result.content[0]).toMatchObject({
+        type: "text",
+        text: "since must be a valid ISO 8601 timestamp",
+      });
+    }
+    expect(calls).toHaveLength(0);
+  });
+
+  it("accepts ISO-8601 since values with explicit offsets", async () => {
+    const result = await withCreds(() =>
+      edrHandler.handle("datto_edr_list_alerts", {
+        since: "2026-01-01T00:00:00+00:00",
+      }),
+    );
+    expect(result.isError).toBeFalsy();
+    const url = calls[0]?.url ?? "";
+    const filterParam = decodeURIComponent(url.split("filter=")[1] ?? "");
+    const filter = JSON.parse(filterParam) as { where: { createdOn: { gte: string } } };
+    expect(filter.where.createdOn.gte).toBe("2026-01-01T00:00:00.000Z");
+  });
+
   it("lists devices for a target group via Targets/{id}/agents", async () => {
     await withCreds(() =>
       edrHandler.handle("datto_edr_list_devices", { target_group_id: "tg-9", limit: 10 }),

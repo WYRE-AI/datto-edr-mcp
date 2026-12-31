@@ -143,7 +143,7 @@ describe("DattoEdrClient", () => {
     });
   });
 
-  it("refuses 3xx redirects as upstream_unreachable", async () => {
+  it("refuses 3xx redirects as upstream_redirect_refused without retry", async () => {
     installFetch(
       () =>
         new Response(null, {
@@ -156,12 +156,13 @@ describe("DattoEdrClient", () => {
       .catch((e: unknown) => e);
     expect(err).toBeInstanceOf(DattoEdrApiError);
     expect(err).toMatchObject({
-      code: "upstream_unreachable",
+      code: "upstream_redirect_refused",
       message: "Datto EDR redirected the request; redirects are refused",
     });
+    expect(calls).toHaveLength(1);
   });
 
-  it("treats fetch redirect TypeErrors as upstream_unreachable", async () => {
+  it("treats fetch redirect TypeErrors as upstream_redirect_refused without retry", async () => {
     installFetch(() => {
       throw new TypeError("redirect mode is set to error: 301 Moved Permanently");
     });
@@ -172,7 +173,27 @@ describe("DattoEdrClient", () => {
     })
       .listTargets({})
       .catch((e: unknown) => e);
-    expect(err).toMatchObject({ code: "upstream_unreachable" });
+    expect(err).toMatchObject({ code: "upstream_redirect_refused" });
+    expect(calls).toHaveLength(1);
+  });
+
+  it("maps native fetch redirect refusals in error.cause without retry", async () => {
+    installFetch(() => {
+      throw new TypeError("fetch failed", { cause: new Error("unexpected redirect") });
+    });
+    const err = await new DattoEdrClient({
+      tenantUrl: TENANT,
+      apiToken: API_TOKEN,
+      sleep: async () => undefined,
+    })
+      .getVersion()
+      .catch((e: unknown) => e);
+    expect(err).toMatchObject({
+      status: 302,
+      code: "upstream_redirect_refused",
+      message: "Datto EDR redirected the request; redirects are refused",
+    });
+    expect(calls).toHaveLength(1);
   });
 
   it("rejects disallowed tenant hosts before any fetch", async () => {

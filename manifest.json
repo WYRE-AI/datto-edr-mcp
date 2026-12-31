@@ -40,5 +40,5 @@
       "required": true
     }
   },
-  "compatibility": { "platforms": ["darwin", "win32", "linux"], "runtimes": { "node": ">=20.0.0" }, "claude_desktop": ">=0.10.0" }
+  "compatibility": { "platforms": ["darwin", "win32", "linux"], "runtimes": { "node": ">=22.12.0" }, "claude_desktop": ">=0.10.0" }
 }

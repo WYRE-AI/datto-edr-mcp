@@ -55,12 +55,17 @@ export const SENSITIVE_FIELD_NAMES = [
   "phone",
 ] as const;
 
+/**
+ * Stable operator-facing error codes for Datto EDR client failures.
+ * Codes never include upstream bodies, URLs, or credentials.
+ */
 export type DattoEdrErrorCode =
   | "unauthorized"
   | "forbidden"
   | "not_found"
   | "bad_request"
   | "upstream_unreachable"
+  | "upstream_redirect_refused"
   | "upstream";
 
 /**
@@ -79,6 +84,11 @@ export class DattoEdrApiError extends Error {
   }
 }
 
+/**
+ * Construction options for {@link DattoEdrClient}.
+ * `now` is an injectable clock (epoch ms) used for deadlines and retries;
+ * tests pass a fixed clock. `sleep` and `fetchImpl` are similarly injectable.
+ */
 export interface DattoEdrClientOptions {
   /** Absolute https tenant URL (e.g. https://acme.infocyte.com). */
   tenantUrl: string;
@@ -86,9 +96,14 @@ export interface DattoEdrClientOptions {
   apiToken: string;
   fetchImpl?: typeof fetch;
   sleep?: (ms: number) => Promise<void>;
+  /** Epoch milliseconds; defaults to `Date.now`. */
   now?: () => number;
 }
 
+/**
+ * LoopBack-style filter object sent as the `filter` query parameter.
+ * Only the fields the tools populate are set; others remain undefined.
+ */
 export interface LoopBackFilter {
   where?: Record<string, unknown>;
   limit?: number;
@@ -98,6 +113,11 @@ export interface LoopBackFilter {
   include?: unknown;
 }
 
+/**
+ * Normalized page of LoopBack results.
+ * `next_skip` is the continuation offset for the next page (`skip + data.length`)
+ * when the page was full; `null` when there is no further page.
+ */
 export interface PaginatedResult {
   data: unknown[];
   limit: number;
@@ -214,6 +234,19 @@ export function clampSkip(skip: number | undefined): number {
     throw new DattoEdrApiError(400, "bad_request", "skip must be a non-negative integer");
   }
   return skip;
+}
+
+/**
+ * True when native fetch refused a redirect under `redirect: "error"`.
+ * Node puts "unexpected redirect" on `error.cause`, not always on `message`.
+ */
+function isRedirectRefusalError(error: unknown): boolean {
+  if (!(error instanceof TypeError)) return false;
+  if (/redirect/i.test(error.message)) return true;
+  const cause = (error as { cause?: unknown }).cause;
+  const causeMessage =
+    cause instanceof Error ? cause.message : typeof cause === "string" ? cause : "";
+  return /redirect/i.test(causeMessage);
 }
 
 function mapStatusError(status: number): DattoEdrApiError {
@@ -461,7 +494,7 @@ export class DattoEdrClient {
           await discardResponseBody(response);
           throw new DattoEdrApiError(
             response.status || 302,
-            "upstream_unreachable",
+            "upstream_redirect_refused",
             "Datto EDR redirected the request; redirects are refused",
           );
         }
@@ -491,10 +524,11 @@ export class DattoEdrClient {
         }
       } catch (error) {
         if (error instanceof DattoEdrApiError) throw error;
-        if (error instanceof TypeError && /redirect/i.test(error.message)) {
+        if (isRedirectRefusalError(error)) {
+          // Non-retryable: redirect: "error" refusals must not be retried.
           throw new DattoEdrApiError(
             302,
-            "upstream_unreachable",
+            "upstream_redirect_refused",
             "Datto EDR redirected the request; redirects are refused",
           );
         }
