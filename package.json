@@ -1,0 +1,69 @@
+{
+  "name": "@wyre-ai/datto-edr-mcp",
+  "version": "0.0.0",
+  "description": "Datto EDR (Infocyte HUNT) MCP server — read-only alerts, devices, and target groups via the Model Context Protocol",
+  "type": "module",
+  "main": "dist/index.js",
+  "types": "dist/index.d.ts",
+  "bin": {
+    "datto-edr-mcp": "./dist/index.js"
+  },
+  "files": [
+    "dist",
+    "NOTICE"
+  ],
+  "scripts": {
+    "build": "tsc",
+    "dev": "tsc --watch",
+    "start": "node dist/index.js",
+    "lint": "eslint src",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "test:watch": "vitest"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/WYRE-AI/datto-edr-mcp.git"
+  },
+  "keywords": [
+    "mcp",
+    "claude",
+    "datto",
+    "datto-edr",
+    "infocyte",
+    "edr",
+    "msp",
+    "security"
+  ],
+  "author": "Wyre Technology",
+  "license": "Apache-2.0",
+  "bugs": {
+    "url": "https://github.com/WYRE-AI/datto-edr-mcp/issues"
+  },
+  "homepage": "https://github.com/WYRE-AI/datto-edr-mcp#readme",
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "^1.32.0"
+  },
+  "devDependencies": {
+    "@eslint/js": "^10.0.1",
+    "@semantic-release/changelog": "^7.0.0",
+    "@semantic-release/git": "^11.0.1",
+    "@semantic-release/github": "^12.0.10",
+    "@types/node": "^26.6.2",
+    "eslint": "^10.11.0",
+    "globals": "^17.12.0",
+    "semantic-release": "^25.0.9",
+    "typescript": "^6.0.3",
+    "typescript-eslint": "^8.70.1",
+    "vitest": "^5.0.2"
+  },
+  "engines": {
+    "node": ">=22.12.0"
+  },
+  "publishConfig": {
+    "registry": "https://npm.pkg.github.com"
+  },
+  "overrides": {
+    "tar@^7.0.0": "^7.5.24"
+  }
+}
