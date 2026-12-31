@@ -4,10 +4,14 @@
 
 import { createHmac } from "node:crypto";
 import type { Server } from "node:http";
+import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { startHttp } from "../index.js";
+import { setHttpAuthMode } from "../utils/client.js";
 
-const S2S_SECRET = "s2s-do-not-log-7f3a";
+/** >=32 chars, mixed case/digits, not a placeholder or repeated pattern. */
+const S2S_SECRET = "test-s2s-fixture-opaque-value-0123456789";
+const VALID_32_SECRET = "0123456789abcdef0123456789ABCDEF";
 const ENV_TOKEN = "env-api-token-must-not-be-used";
 const HEADER_TOKEN = "header-api-token-value";
 const TENANT = "https://acme.infocyte.com";
@@ -22,6 +26,7 @@ const ENV_KEYS = [
   "DATTO_EDR_TENANT_URL",
   "DATTO_EDR_API_TOKEN",
   "MCP_TRANSPORT",
+  "NODE_ENV",
 ] as const;
 
 const savedEnv = new Map<string, string | undefined>();
@@ -80,6 +85,7 @@ describe("HTTP S2S + gateway credentials", () => {
     process.env.AUTH_MODE = "gateway";
     process.env.DATTO_EDR_TENANT_URL = TENANT;
     process.env.DATTO_EDR_API_TOKEN = ENV_TOKEN;
+    process.env.NODE_ENV = "production";
     errorLogs = [];
     vi.spyOn(console, "error").mockImplementation((...args: unknown[]) => {
       errorLogs.push(args.map(String).join(" "));
@@ -101,6 +107,7 @@ describe("HTTP S2S + gateway credentials", () => {
       if (value === undefined) delete process.env[key];
       else process.env[key] = value;
     }
+    setHttpAuthMode(null);
     globalThis.fetch = realFetch;
     vi.restoreAllMocks();
   });
@@ -174,5 +181,105 @@ describe("HTTP S2S + gateway credentials", () => {
     const exit = exitSpy();
     await expect(startHttp()).rejects.toThrow(/process\.exit:1/);
     expect(exit).toHaveBeenCalledWith(1);
+    expect(errorLogs.join("\n")).toContain("known placeholder");
+    expect(errorLogs.join("\n")).not.toContain("changeme");
+  });
+
+  it("refuses a long placeholder-like S2S secret", async () => {
+    const secret = "replace-with-a-real-secret-for-production";
+    process.env.CONDUIT_S2S_SECRET = secret;
+    const exit = exitSpy();
+    await expect(startHttp()).rejects.toThrow(/process\.exit:1/);
+    expect(exit).toHaveBeenCalledWith(1);
+    expect(errorLogs.join("\n")).toContain("placeholder");
+    expect(errorLogs.join("\n")).not.toContain(secret);
+  });
+
+  it.each(["a", "x".repeat(31), "test"])(
+    "refuses a short S2S secret %j without echoing it or its length",
+    async (secret) => {
+      process.env.CONDUIT_S2S_SECRET = secret;
+      const exit = exitSpy();
+      await expect(startHttp()).rejects.toThrow(/process\.exit:1/);
+      expect(exit).toHaveBeenCalledWith(1);
+      const logged = errorLogs.join("\n");
+      expect(logged).toContain("must be at least 32 characters");
+      if (secret.length > 1) expect(logged).not.toContain(secret);
+      expect(logged).not.toMatch(new RegExp(`length.{0,8}${secret.length}`, "i"));
+    },
+  );
+
+  it("starts with a valid 32-character S2S secret", async () => {
+    process.env.CONDUIT_S2S_SECRET = VALID_32_SECRET;
+    const { port } = await listen();
+    expect(port).toBeGreaterThan(0);
+    expect(errorLogs.join("\n")).not.toContain(VALID_32_SECRET);
+  });
+
+  it.each(["production", "staging", "test", ""])(
+    "refuses loopback insecure dev when NODE_ENV=%j",
+    async (nodeEnv) => {
+      process.env.NODE_ENV = nodeEnv;
+      process.env.CONDUIT_S2S_SECRET = "";
+      process.env.MCP_ALLOW_INSECURE_DEV = "1";
+      const exit = exitSpy();
+      await expect(startHttp()).rejects.toThrow(/process\.exit:1/);
+      expect(exit).toHaveBeenCalledWith(1);
+      expect(errorLogs.join("\n")).toContain("MCP_ALLOW_INSECURE_DEV requires NODE_ENV=development");
+    },
+  );
+
+  it("allows loopback insecure dev only when NODE_ENV=development", async () => {
+    process.env.NODE_ENV = " Development ";
+    process.env.CONDUIT_S2S_SECRET = "";
+    process.env.MCP_ALLOW_INSECURE_DEV = "1";
+    process.env.AUTH_MODE = "env";
+    const { address } = await listen();
+    expect(address).toBe("127.0.0.1");
+    expect(errorLogs.join("\n")).toContain("SECURITY WARNING");
+  });
+
+  it.each(["Gateway", "garbage", "standalone"])(
+    "refuses unknown AUTH_MODE=%j and never falls back to env credentials",
+    async (mode) => {
+      process.env.AUTH_MODE = mode;
+      const exit = exitSpy();
+      await expect(startHttp()).rejects.toThrow(/process\.exit:1/);
+      expect(exit).toHaveBeenCalledWith(1);
+      expect(errorLogs.join("\n")).toContain("AUTH_MODE must be 'gateway' or 'env'");
+      expect(upstreamAuth).toBeUndefined();
+    },
+  );
+
+  it("logs unexpected HTTP errors with a fixed message, status, and error class only", async () => {
+    const leak =
+      "upstream https://acme.infocyte.com/api/Version?token=LEAKED Authorization: Bearer leaked-body";
+    vi.spyOn(StreamableHTTPServerTransport.prototype, "handleRequest").mockRejectedValue(
+      Object.assign(new Error(leak), { name: "TypeError" }),
+    );
+    const { port } = await listen();
+    const res = await fetch(`http://127.0.0.1:${port}/mcp`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Accept: "application/json, text/event-stream",
+        "X-Gateway-S2S": mintS2sHeader(S2S_SECRET),
+        "X-Datto-Edr-Tenant-Url": TENANT,
+        "X-Datto-Edr-Api-Token": HEADER_TOKEN,
+      },
+      body: JSON.stringify({
+        jsonrpc: "2.0",
+        id: 1,
+        method: "tools/list",
+      }),
+    });
+    expect(res.status).toBe(500);
+    const logged = errorLogs.join("\n");
+    expect(logged).toContain("datto-edr-mcp request error: HTTP 500 TypeError");
+    expect(logged).not.toContain(leak);
+    expect(logged).not.toContain("LEAKED");
+    expect(logged).not.toContain("leaked-body");
+    expect(logged).not.toContain("Authorization");
+    expect(logged).not.toContain("acme.infocyte.com");
   });
 });

@@ -21,6 +21,16 @@ import {
   toolError,
   UNTRUSTED_DATA_NOTICE,
 } from "./common.js";
+import {
+  AGENT_ALLOWLIST,
+  ALERT_ALLOWLIST,
+  ORGANIZATION_ALLOWLIST,
+  TARGET_ALLOWLIST,
+  VERSION_ALLOWLIST,
+  dropCredentialFields,
+  mapRecord,
+  mapRecords,
+} from "./redact.js";
 
 const SEVERITIES = ["low", "medium", "high", "critical"] as const;
 
@@ -229,6 +239,7 @@ async function listAlerts(args: Record<string, unknown>) {
   return json({
     tool: "datto_edr_list_alerts",
     ...page,
+    data: mapRecords(page.data, ALERT_ALLOWLIST) as unknown[],
     filters: {
       since: optionalIsoString(args, "since") ?? null,
       severity: optionalString(args, "severity")?.toLowerCase() ?? null,
@@ -243,7 +254,7 @@ async function getAlert(args: Record<string, unknown>) {
   const id = requiredString(args, "id");
   const client = getClient();
   const alert = await client.getAlert(id, Date.now() + TOOL_DEADLINE_MS);
-  return json({ tool: "datto_edr_get_alert", data: alert });
+  return json({ tool: "datto_edr_get_alert", data: mapRecord(alert, ALERT_ALLOWLIST) });
 }
 
 async function listDevices(args: Record<string, unknown>) {
@@ -258,6 +269,7 @@ async function listDevices(args: Record<string, unknown>) {
   return json({
     tool: "datto_edr_list_devices",
     ...page,
+    data: mapRecords(page.data, AGENT_ALLOWLIST) as unknown[],
     filters: { target_group_id: targetGroupId ?? null },
   });
 }
@@ -267,7 +279,7 @@ async function getDevice(args: Record<string, unknown>) {
   const id = requiredString(args, "id");
   const client = getClient();
   const device = await client.getAgent(id, Date.now() + TOOL_DEADLINE_MS);
-  return json({ tool: "datto_edr_get_device", data: device });
+  return json({ tool: "datto_edr_get_device", data: mapRecord(device, AGENT_ALLOWLIST) });
 }
 
 async function listTargetGroups(args: Record<string, unknown>) {
@@ -278,7 +290,11 @@ async function listTargetGroups(args: Record<string, unknown>) {
     { limit, skip, order: "name ASC" },
     Date.now() + TOOL_DEADLINE_MS,
   );
-  return json({ tool: "datto_edr_list_target_groups", ...page });
+  return json({
+    tool: "datto_edr_list_target_groups",
+    ...page,
+    data: mapRecords(page.data, TARGET_ALLOWLIST) as unknown[],
+  });
 }
 
 async function listOrganizations(args: Record<string, unknown>) {
@@ -289,7 +305,11 @@ async function listOrganizations(args: Record<string, unknown>) {
     { limit, skip, order: "name ASC" },
     Date.now() + TOOL_DEADLINE_MS,
   );
-  return json({ tool: "datto_edr_list_organizations", ...page });
+  return json({
+    tool: "datto_edr_list_organizations",
+    ...page,
+    data: mapRecords(page.data, ORGANIZATION_ALLOWLIST) as unknown[],
+  });
 }
 
 async function getStatus(args: Record<string, unknown>) {
@@ -298,11 +318,12 @@ async function getStatus(args: Record<string, unknown>) {
   const version = await client.getVersion(Date.now() + TOOL_DEADLINE_MS);
   let summary: unknown = null;
   if (version !== null && typeof version === "object") {
-    const obj = version as Record<string, unknown>;
+    const mapped = mapRecord(version, VERSION_ALLOWLIST) as Record<string, unknown>;
+    const keys = Object.keys(dropCredentialFields(version) as Record<string, unknown>).slice(0, 20);
     summary = {
-      ...(typeof obj.version === "string" ? { version: obj.version } : {}),
-      ...(typeof obj.name === "string" ? { name: obj.name } : {}),
-      keys: Object.keys(obj).slice(0, 20),
+      ...(typeof mapped.version === "string" ? { version: mapped.version } : {}),
+      ...(typeof mapped.name === "string" ? { name: mapped.name } : {}),
+      keys,
     };
   } else if (typeof version === "string" || typeof version === "number") {
     summary = { value: version };

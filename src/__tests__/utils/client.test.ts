@@ -3,6 +3,7 @@ import {
   cleanCredential,
   getCredentials,
   runWithCredentials,
+  setHttpAuthMode,
 } from "../../utils/client.js";
 
 const originalEnv = { ...process.env };
@@ -27,6 +28,7 @@ describe("getCredentials", () => {
   afterEach(() => {
     resetEnv();
     Object.assign(process.env, originalEnv);
+    setHttpAuthMode(null);
   });
 
   it("reads env credentials when both are set", () => {
@@ -54,5 +56,12 @@ describe("getCredentials", () => {
       tenantUrl: "https://hdr.infocyte.com",
       apiToken: "hdr-token",
     });
+  });
+
+  it("does not fall back to env credentials in gateway HTTP mode", () => {
+    process.env.DATTO_EDR_TENANT_URL = "https://env.infocyte.com";
+    process.env.DATTO_EDR_API_TOKEN = "env-token";
+    setHttpAuthMode("gateway");
+    expect(getCredentials()).toBeNull();
   });
 });

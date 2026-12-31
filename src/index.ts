@@ -19,11 +19,16 @@
  *   X-Datto-Edr-Api-Token
  *   Gateway mode never falls back to DATTO_EDR_* env credentials.
  *
- * HTTP transport refuses to start unless CONDUIT_S2S_SECRET is a real secret.
- * Known placeholders are rejected. MCP_ALLOW_INSECURE_DEV=1 is a local-only
- * escape hatch: it logs a warning, skips X-Gateway-S2S, and binds 127.0.0.1 only.
+ * HTTP transport refuses to start unless CONDUIT_S2S_SECRET is a real secret
+ * (trimmed length >= 32, not a placeholder, not repeated/low-variety).
+ * MCP_ALLOW_INSECURE_DEV=1 is a local-only escape hatch and is refused unless
+ * NODE_ENV=development: it logs a warning, skips X-Gateway-S2S, and binds
+ * 127.0.0.1 only. Unknown AUTH_MODE values refuse to start.
  * /health stays unauthenticated and does not read credentials.
  * Streamable HTTP is served at /mcp. stdio does not use S2S auth.
+ *
+ * S2S secret validation is ported from WYRE-AI/alga-psa-mcp src/http.ts
+ * (main e9b5fcbfd957c91d4e240a1f38bbdda3c48b36b3).
  */
 
 import { createServer, type IncomingMessage, type Server as HttpServer, type ServerResponse } from "node:http";
@@ -39,6 +44,7 @@ import { dispatchTool, listAllTools } from "./domains/index.js";
 import {
   cleanCredential,
   runWithCredentials,
+  setHttpAuthMode,
   type DattoEdrCredentials,
 } from "./utils/client.js";
 import { verifyS2sHeader, S2S_HEADER } from "./s2s-verify.js";
@@ -74,8 +80,8 @@ function buildServer(): Server {
 const LOOPBACK_HOST = "127.0.0.1";
 
 /**
- * Public example values. A copied placeholder must not verify as a real secret,
- * or anyone who knows the example can forge X-Gateway-S2S.
+ * Public example values. A copied placeholder must not verify as a real secret.
+ * List matches WYRE-AI/alga-psa-mcp src/http.ts (main e9b5fcbf).
  */
 const KNOWN_PLACEHOLDER_SECRETS = new Set([
   "replace-with-a-real-secret",
@@ -89,6 +95,29 @@ const KNOWN_PLACEHOLDER_SECRETS = new Set([
   "replace-me",
   "s2s-secret",
 ]);
+
+const MIN_S2S_SECRET_LENGTH = 32;
+
+const MISSING_S2S_SECRET_ERROR =
+  "Refusing to start HTTP transport: CONDUIT_S2S_SECRET is empty. " +
+  "Set CONDUIT_S2S_SECRET, or set MCP_ALLOW_INSECURE_DEV=1 for local development only.";
+
+const PLACEHOLDER_S2S_SECRET_ERROR =
+  "Refusing to start HTTP transport: CONDUIT_S2S_SECRET is a known placeholder. " +
+  "Generate a secret with `openssl rand -hex 32` and set CONDUIT_S2S_SECRET to that value. " +
+  "MCP_ALLOW_INSECURE_DEV does not bypass a placeholder secret.";
+
+const SHORT_S2S_SECRET_ERROR =
+  "Refusing to start HTTP transport: CONDUIT_S2S_SECRET must be at least 32 characters. " +
+  "Generate one with `openssl rand -hex 32`.";
+
+const INSECURE_DEV_NODE_ENV_ERROR =
+  "Refusing to start HTTP transport: MCP_ALLOW_INSECURE_DEV requires NODE_ENV=development.";
+
+const INSECURE_DEV_WARNING =
+  "SECURITY WARNING: CONDUIT_S2S_SECRET is empty and MCP_ALLOW_INSECURE_DEV=1. " +
+  "HTTP /mcp is not enforcing X-Gateway-S2S and is limited to loopback (127.0.0.1). " +
+  "Do not use this outside local development.";
 
 function refuseStart(message: string): never {
   console.error(message);
@@ -105,31 +134,68 @@ function headerValue(value: string | string[] | undefined): string | undefined {
 }
 
 /**
+ * Placeholder-looking, a short pattern repeated (e.g. "aaaa..." or "abcabc..."),
+ * or low variety. Never echoes the secret or its length.
+ */
+function weakS2sSecretProblem(secret: string): string | null {
+  if (/replace|changeme|change-me|placeholder|example|your-?secret/i.test(secret)) {
+    return "looks like a placeholder";
+  }
+  if (/^(.{1,8}?)\1+$/.test(secret)) return "is a repeated character pattern";
+  if (new Set(secret).size < 8) return "has too few distinct characters";
+  return null;
+}
+
+/**
+ * AUTH_MODE for HTTP. Unset or empty keeps this connector's local default (`env`).
+ * `gateway` and `env` are accepted; any other value refuses to start and never
+ * falls back to env credentials.
+ */
+export function resolveAuthMode(): "gateway" | "env" {
+  const mode = (process.env.AUTH_MODE ?? "").trim();
+  if (mode === "" || mode === "env") return "env";
+  if (mode === "gateway") return "gateway";
+  refuseStart("AUTH_MODE must be 'gateway' or 'env'.");
+}
+
+/**
  * Secret for X-Gateway-S2S. Read at HTTP startup, not module load, and never logged.
+ * Empty is fail-closed unless MCP_ALLOW_INSECURE_DEV=1 and NODE_ENV=development.
+ * Placeholders and weak secrets always refuse. The secret value and length are never logged.
  */
 function resolveHttpS2s(): { secret: string; insecureDev: boolean } {
-  const raw = (process.env.CONDUIT_S2S_SECRET ?? "").trim();
-  if (raw && KNOWN_PLACEHOLDER_SECRETS.has(raw.toLowerCase())) {
+  const devFlag = (process.env.MCP_ALLOW_INSECURE_DEV ?? "").trim().toLowerCase();
+  if (
+    devFlag !== "" &&
+    devFlag !== "0" &&
+    devFlag !== "false" &&
+    (process.env.NODE_ENV ?? "").trim().toLowerCase() !== "development"
+  ) {
+    refuseStart(INSECURE_DEV_NODE_ENV_ERROR);
+  }
+
+  const secret = (process.env.CONDUIT_S2S_SECRET ?? "").trim();
+  if (secret && KNOWN_PLACEHOLDER_SECRETS.has(secret.toLowerCase())) {
+    refuseStart(PLACEHOLDER_S2S_SECRET_ERROR);
+  }
+  if (secret.length > 0 && secret.length < MIN_S2S_SECRET_LENGTH) {
+    refuseStart(SHORT_S2S_SECRET_ERROR);
+  }
+  const weak = secret ? weakS2sSecretProblem(secret) : null;
+  if (weak) {
     refuseStart(
-      "Refusing to start HTTP transport: CONDUIT_S2S_SECRET is a known placeholder. " +
-        "Generate a secret with `openssl rand -hex 32` and set CONDUIT_S2S_SECRET to that value.",
+      `Refusing to start HTTP transport: CONDUIT_S2S_SECRET ${weak}. ` +
+        "Generate one with `openssl rand -hex 32`.",
     );
   }
-  if (raw) return { secret: raw, insecureDev: false };
+  if (secret) return { secret, insecureDev: false };
 
   if (process.env.MCP_ALLOW_INSECURE_DEV === "1") {
-    console.error(
-      "SECURITY WARNING: CONDUIT_S2S_SECRET is empty and MCP_ALLOW_INSECURE_DEV=1. " +
-        "HTTP MCP is not enforcing X-Gateway-S2S and is limited to loopback (127.0.0.1). " +
-        "Do not use this outside local development.",
-    );
+    console.error(INSECURE_DEV_WARNING);
     return { secret: "", insecureDev: true };
   }
 
-  refuseStart(
-    "Refusing to start HTTP transport: CONDUIT_S2S_SECRET is empty. " +
-      "Set CONDUIT_S2S_SECRET, or set MCP_ALLOW_INSECURE_DEV=1 for local development only.",
-  );
+  refuseStart(MISSING_S2S_SECRET_ERROR);
 }
 
 function resolveBindHost(insecureDev: boolean): string {
@@ -159,14 +225,22 @@ function credentialsFromHeaders(req: IncomingMessage): DattoEdrCredentials | nul
   return { tenantUrl, apiToken };
 }
 
+/** Fixed diagnostic: status + error class only. Never logs body, URL, headers, or message. */
+function logRequestFailure(error: unknown, status: number): void {
+  const errorClass = error instanceof Error ? error.name : typeof error;
+  console.error(`datto-edr-mcp request error: HTTP ${status} ${errorClass}`);
+}
+
 /**
  * Start the Streamable HTTP listener and return the bound server.
  */
 export async function startHttp(): Promise<HttpServer> {
   const { secret: s2sSecret, insecureDev } = resolveHttpS2s();
+  const authMode = resolveAuthMode();
+  setHttpAuthMode(authMode);
   const host = resolveBindHost(insecureDev);
   const port = resolveHttpPort();
-  const isGatewayMode = process.env.AUTH_MODE === "gateway";
+  const isGatewayMode = authMode === "gateway";
 
   const httpServer = createServer((req: IncomingMessage, res: ServerResponse) => {
     let url: URL;
@@ -196,7 +270,9 @@ export async function startHttp(): Promise<HttpServer> {
       return;
     }
 
-    if (s2sSecret && !verifyS2sHeader(headerValue(req.headers[S2S_HEADER]), s2sSecret)) {
+    // Empty secret is only reachable with MCP_ALLOW_INSECURE_DEV=1 and
+    // NODE_ENV=development. That is the only S2S bypass.
+    if (!insecureDev && !verifyS2sHeader(headerValue(req.headers[S2S_HEADER]), s2sSecret)) {
       console.error("datto-edr-mcp: rejected request with missing/invalid X-Gateway-S2S header");
       res.writeHead(401, { "Content-Type": "application/json" });
       res.end(
@@ -245,13 +321,27 @@ export async function startHttp(): Promise<HttpServer> {
       }
       if (creds) {
         await runWithCredentials(creds, handleRequest);
-      } else {
+      } else if (!isGatewayMode) {
         await handleRequest();
+      } else {
+        res.writeHead(401, { "Content-Type": "application/json" });
+        res.end(
+          JSON.stringify({
+            jsonrpc: "2.0",
+            error: {
+              code: -32001,
+              message:
+                "Unauthorized: missing required gateway credential headers " +
+                "X-Datto-Edr-Tenant-Url and X-Datto-Edr-Api-Token",
+            },
+            id: null,
+          }),
+        );
       }
     };
 
     run().catch((err: unknown) => {
-      console.error("datto-edr-mcp request error:", err);
+      logRequestFailure(err, 500);
       if (!res.headersSent) {
         res.writeHead(500, { "Content-Type": "application/json" });
         res.end(
@@ -295,7 +385,8 @@ async function main(): Promise<void> {
 
 if (process.env.VITEST !== "true") {
   main().catch((err) => {
-    console.error("datto-edr-mcp fatal:", err);
+    const errorClass = err instanceof Error ? err.name : typeof err;
+    console.error(`datto-edr-mcp fatal: ${errorClass}`);
     process.exit(1);
   });
 }

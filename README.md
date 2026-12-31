@@ -36,9 +36,9 @@ Copy [`.env.example`](.env.example).
 | `MCP_TRANSPORT` | No | `stdio` | `stdio` or `http` |
 | `MCP_HTTP_PORT` / `PORT` | No | `8080` | HTTP listen port |
 | `MCP_HTTP_HOST` | No | `127.0.0.1` when a secret is set and unset | Bind address. Image sets `0.0.0.0`. |
-| `AUTH_MODE` | No | `env` outside the image | `env` or `gateway`. Image/Compose default to `gateway`. |
-| `CONDUIT_S2S_SECRET` | Yes for HTTP | — | Service-to-service secret. Empty or known placeholders refuse to start. |
-| `MCP_ALLOW_INSECURE_DEV` | No | unset | Set to `1` only for local HTTP without S2S; binds `127.0.0.1` only. |
+| `AUTH_MODE` | No | `env` outside the image | `env` or `gateway`. Any other value refuses HTTP startup. Image/Compose default to `gateway`. |
+| `CONDUIT_S2S_SECRET` | Yes for HTTP | — | Service-to-service secret. Must be at least 32 characters after trim; empty, known placeholders, repeated patterns, and low-variety values refuse to start. The secret and its length are never logged. |
+| `MCP_ALLOW_INSECURE_DEV` | No | unset | Set to `1` only for local HTTP without S2S; requires `NODE_ENV=development` and binds `127.0.0.1` only. |
 
 ### Gateway mode
 
@@ -62,6 +62,7 @@ Missing credential headers return 401. The process **never** falls back to `DATT
 - One retry on GET for 429/5xx within the deadline
 - 401 → reconnect message; 403 → permission/API unavailable; 404 → not found
 - Response bodies capped at 1 MiB; tokens are never logged or returned in tool output
+- Tool mappers drop credential-like fields (`token`, `secret`, `key`, `password`, and names containing those strings) and keep allow-listed operational fields
 - Successful payloads include `untrusted_content` and `sensitive_fields` markers
 
 ## Development
@@ -82,6 +83,7 @@ node dist/index.js
 
 # Local HTTP (dev bypass)
 export MCP_TRANSPORT=http
+export NODE_ENV=development
 export MCP_ALLOW_INSECURE_DEV=1
 export AUTH_MODE=env
 export DATTO_EDR_TENANT_URL=https://YOURINSTANCE.infocyte.com

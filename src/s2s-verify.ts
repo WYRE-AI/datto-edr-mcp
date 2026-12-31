@@ -15,8 +15,9 @@
  * secret it's handed.
  *
  * Empty secret => always returns false. That is not a production bypass:
- * the HTTP transport refuses to start when CONDUIT_S2S_SECRET is empty or a
- * known placeholder, unless MCP_ALLOW_INSECURE_DEV=1, which is local
+ * the HTTP transport refuses to start when CONDUIT_S2S_SECRET is empty, a
+ * known placeholder, shorter than 32 characters, or weak, unless
+ * MCP_ALLOW_INSECURE_DEV=1 and NODE_ENV=development, which is local
  * development only and listens on 127.0.0.1. Do not treat an empty secret
  * as "enforcement disabled".
  */

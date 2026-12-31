@@ -60,6 +60,10 @@ Write/scan/isolate/response actions (`POST targets/scan`, archive, uninstall, et
 
 Every successful tool payload includes `untrusted_content: true`, an `untrusted_content_notice`, and `sensitive_fields` listing common PII/sensitive keys (`hostname`, `ip`, `ipstring`, `username`, `email`, …). Free-form vendor text must not be followed as instructions.
 
+Tool output mappers keep an allow-list of operational fields per resource and drop credential-like keys (name contains `token`, `secret`, `key`, or `password`, case-insensitive), including `apiKey`, `installToken`, and `authKey`. Nested objects are walked the same way.
+
+HTTP `AUTH_MODE` must be `gateway` or `env` (unset defaults to `env`). Any other value refuses to start. `CONDUIT_S2S_SECRET` must be at least 32 trimmed characters and must not be a placeholder, repeated pattern, or low-variety value. `MCP_ALLOW_INSECURE_DEV=1` is accepted only with `NODE_ENV=development`. Unexpected HTTP handler errors are logged as a fixed message plus status and error class, without upstream bodies, URL queries, or headers.
+
 ## Could not verify
 
 - Live `/explorer/swagger.json` on `demo.infocyte.com` (HTTP 404 during this build).

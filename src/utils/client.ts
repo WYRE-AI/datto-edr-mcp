@@ -3,8 +3,8 @@
  *
  * Gateway (HTTP) mode stores per-request credentials in AsyncLocalStorage.
  * Stdio / AUTH_MODE=env falls back to DATTO_EDR_* environment variables.
- * Gateway mode never falls back to env when headers are missing — that
- * rejection happens in the HTTP handler before getClient() runs.
+ * Gateway mode never falls back to env credentials, including when headers
+ * are missing. Unknown AUTH_MODE values refuse HTTP startup.
  */
 
 import { AsyncLocalStorage } from "node:async_hooks";
@@ -14,6 +14,14 @@ import { DattoEdrClient } from "../sdk/datto-edr-client.js";
 export interface DattoEdrCredentials {
   tenantUrl: string;
   apiToken: string;
+}
+
+/** HTTP auth mode set by startHttp. Gateway never falls back to env. */
+let httpAuthMode: "gateway" | "env" | null = null;
+
+/** Record the HTTP AUTH_MODE resolved at startup. */
+export function setHttpAuthMode(mode: "gateway" | "env" | null): void {
+  httpAuthMode = mode;
 }
 
 /**
@@ -46,6 +54,9 @@ export function cleanCredential(value: string | undefined): string | undefined {
 export function getCredentials(): DattoEdrCredentials | null {
   const perRequest = credentialStore.getStore();
   if (perRequest) return perRequest;
+
+  // Gateway HTTP never falls back to process env credentials.
+  if (httpAuthMode === "gateway") return null;
 
   const tenantUrl = cleanCredential(process.env.DATTO_EDR_TENANT_URL);
   const apiToken = cleanCredential(process.env.DATTO_EDR_API_TOKEN);
