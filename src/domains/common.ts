@@ -112,7 +112,9 @@ const ISO_8601_PATTERN =
 /** True when YYYY-MM-DD is a real calendar date (rejects 2026-02-30, etc.). */
 function isRealCalendarDate(year: number, month: number, day: number): boolean {
   if (month < 1 || month > 12 || day < 1 || day > 31) return false;
-  const probe = new Date(Date.UTC(year, month - 1, day));
+  // Prefer setUTCFullYear over Date.UTC: Date.UTC remaps years 0–99 to 1900–1999.
+  const probe = new Date(0);
+  probe.setUTCFullYear(year, month - 1, day);
   return (
     probe.getUTCFullYear() === year &&
     probe.getUTCMonth() === month - 1 &&

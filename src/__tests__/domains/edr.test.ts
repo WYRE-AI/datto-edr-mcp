@@ -91,6 +91,7 @@ describe("edr tools", () => {
     for (const since of [
       "Thu, 01 Jan 2026 00:00:00 GMT",
       "2026-02-30T00:00:00.000Z",
+      "0099-02-29T00:00:00.000Z",
       "not-a-timestamp",
     ]) {
       const result = await withCreds(() =>
@@ -116,6 +117,19 @@ describe("edr tools", () => {
     const filterParam = decodeURIComponent(url.split("filter=")[1] ?? "");
     const filter = JSON.parse(filterParam) as { where: { createdOn: { gte: string } } };
     expect(filter.where.createdOn.gte).toBe("2026-01-01T00:00:00.000Z");
+  });
+
+  it("accepts leap-day years below 100 without Date.UTC remapping", async () => {
+    const result = await withCreds(() =>
+      edrHandler.handle("datto_edr_list_alerts", {
+        since: "0096-02-29T00:00:00.000Z",
+      }),
+    );
+    expect(result.isError).toBeFalsy();
+    const url = calls[0]?.url ?? "";
+    const filterParam = decodeURIComponent(url.split("filter=")[1] ?? "");
+    const filter = JSON.parse(filterParam) as { where: { createdOn: { gte: string } } };
+    expect(filter.where.createdOn.gte).toBe("0096-02-29T00:00:00.000Z");
   });
 
   it("lists devices for a target group via Targets/{id}/agents", async () => {
