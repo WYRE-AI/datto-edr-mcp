@@ -4,6 +4,7 @@
 
 import { createHmac } from "node:crypto";
 import type { Server } from "node:http";
+import { createServer } from "node:net";
 import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { startHttp } from "../index.js";
@@ -294,6 +295,57 @@ describe("HTTP S2S + gateway credentials", () => {
     });
     expect(res.status).toBe(403);
     expect(upstreamAuth).toBeUndefined();
+  });
+
+  it("accepts Origin host:port when MCP_ALLOWED_HOSTS lists that host:port", async () => {
+    const port = await new Promise<number>((resolve, reject) => {
+      const probe = createServer();
+      probe.listen(0, "127.0.0.1", () => {
+        const addr = probe.address();
+        const chosen = typeof addr === "object" && addr ? addr.port : 0;
+        probe.close((err) => (err ? reject(err) : resolve(chosen)));
+      });
+      probe.on("error", reject);
+    });
+    expect(port).toBeGreaterThan(0);
+    process.env.MCP_HTTP_PORT = String(port);
+    process.env.MCP_ALLOWED_HOSTS = `127.0.0.1:${port}`;
+    await listen();
+    const allowed = await fetch(`http://127.0.0.1:${port}/mcp`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Accept: "application/json, text/event-stream",
+        Origin: `http://127.0.0.1:${port}`,
+        "X-Gateway-S2S": mintS2sHeader(S2S_SECRET),
+        "X-Datto-Edr-Tenant-Url": TENANT,
+        "X-Datto-Edr-Api-Token": HEADER_TOKEN,
+      },
+      body: JSON.stringify({
+        jsonrpc: "2.0",
+        id: 1,
+        method: "tools/list",
+      }),
+    });
+    expect(allowed.status).toBe(200);
+
+    const rejected = await fetch(`http://127.0.0.1:${port}/mcp`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Accept: "application/json, text/event-stream",
+        Origin: `http://evil.example:${port}`,
+        "X-Gateway-S2S": mintS2sHeader(S2S_SECRET),
+        "X-Datto-Edr-Tenant-Url": TENANT,
+        "X-Datto-Edr-Api-Token": HEADER_TOKEN,
+      },
+      body: JSON.stringify({
+        jsonrpc: "2.0",
+        id: 1,
+        method: "tools/list",
+      }),
+    });
+    expect(rejected.status).toBe(403);
   });
 
   it("rejects Host values outside MCP_ALLOWED_HOSTS", async () => {

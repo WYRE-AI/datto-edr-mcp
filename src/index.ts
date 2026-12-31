@@ -148,10 +148,10 @@ function parseAllowedHosts(
   return insecureDev ? new Set(["127.0.0.1", "localhost", "::1"]) : null;
 }
 
-/** The Host header, with or without its port, must be in the allowlist when there is one. */
-function hostAllowed(req: IncomingMessage, allowed: ReadonlySet<string> | null): boolean {
-  if (!allowed) return true;
-  const host = (req.headers.host ?? "").trim().toLowerCase();
+/** Host-or-host:port match used for both Host and Origin allowlist lookups. */
+function hostValueAllowed(raw: string, allowed: ReadonlySet<string>): boolean {
+  const host = raw.trim().toLowerCase();
+  if (host === "") return false;
   if (allowed.has(host)) return true;
   // "[::1]:8080" -> "::1"; "name:8080" -> "name".
   const bracketed = /^\[([^\]]+)\](?::\d+)?$/.exec(host);
@@ -159,8 +159,15 @@ function hostAllowed(req: IncomingMessage, allowed: ReadonlySet<string> | null):
   return withoutPort !== "" && allowed.has(withoutPort);
 }
 
+/** The Host header, with or without its port, must be in the allowlist when there is one. */
+function hostAllowed(req: IncomingMessage, allowed: ReadonlySet<string> | null): boolean {
+  if (!allowed) return true;
+  return hostValueAllowed(req.headers.host ?? "", allowed);
+}
+
 /**
  * When an allowlist is active, a present Origin must resolve to an allowed host.
+ * Origin is matched with the same host-and-port rules as Host (URL.host, not hostname).
  * Missing Origin is allowed so trusted non-browser clients still work.
  */
 function originAllowed(req: IncomingMessage, allowed: ReadonlySet<string> | null): boolean {
@@ -168,8 +175,7 @@ function originAllowed(req: IncomingMessage, allowed: ReadonlySet<string> | null
   const origin = headerValue(req.headers.origin);
   if (!origin) return true;
   try {
-    const hostname = new URL(origin).hostname.trim().toLowerCase();
-    return hostname !== "" && allowed.has(hostname);
+    return hostValueAllowed(new URL(origin).host, allowed);
   } catch {
     return false;
   }
